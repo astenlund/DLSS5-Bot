@@ -4,17 +4,17 @@ $ErrorActionPreference = 'Stop'
 
 # Compares the host launch functions of the baseline and the candidate by their exact text, the evidence that a release changes no
 # host launch behavior and may carry the live probe records forward.
-$names = @('Resolve-Dlss5AgentCommand', 'Get-Dlss5ModelConfiguration', 'Resolve-Dlss5LaunchConfiguration', 'Assert-Dlss5ApprovalModeSupported', 'Assert-Dlss5ClaudeAccount', 'Select-Dlss5Agent', 'Get-Dlss5ApprovalArguments', 'Get-Dlss5AgentPrefixArguments', 'Start-Dlss5AgentProcess', 'Get-Dlss5AgentInstruction', 'Invoke-Dlss5InteractiveAgent', 'ConvertTo-Dlss5BatchArgument')
-# From v62 Invoke-Dlss5InteractiveAgent holds these whole status lines, which record for its caller whether the prompt files were written
+$names = @('Resolve-PluriBotAgentCommand', 'Get-PluriBotModelConfiguration', 'Resolve-PluriBotLaunchConfiguration', 'Assert-PluriBotApprovalModeSupported', 'Assert-PluriBotClaudeAccount', 'Select-PluriBotAgent', 'Get-PluriBotApprovalArguments', 'Get-PluriBotAgentPrefixArguments', 'Start-PluriBotAgentProcess', 'Get-PluriBotAgentInstruction', 'Invoke-PluriBotInteractiveAgent', 'ConvertTo-PluriBotBatchArgument')
+# From v62 Invoke-PluriBotInteractiveAgent holds these whole status lines, which record for its caller whether the prompt files were written
 # and the failure message; none feeds the host's arguments, environment, working directory or start. Each must occur exactly once in the
 # candidate, between lines starting with its Above and Below prefixes, and the same in the baseline wherever the baseline has it (v61 has
 # none, v62 and later all). They are removed from both sides, and what remains must be equal, so any other difference fails.
 $statusLines = [ordered]@{
-    'Invoke-Dlss5InteractiveAgent' = @(
-        [pscustomobject]@{ Line = '    $script:Dlss5AgentPromptWritten = $false'; Above = '    $script:Dlss5AgentStarted = $false'; Below = '    $script:Dlss5AgentFailure = $null' },
-        [pscustomobject]@{ Line = '    $script:Dlss5AgentFailure = $null'; Above = '    $script:Dlss5AgentPromptWritten = $false'; Below = '    if ($PromptId -cnotmatch ' },
-        [pscustomobject]@{ Line = '        $script:Dlss5AgentPromptWritten = $true'; Above = '        $written.Add([pscustomobject]@{ Snapshot = (Write-Dlss5GuardedNewFile -Path $promptPath '; Below = '        $batchAgent = ' },
-        [pscustomobject]@{ Line = '        $script:Dlss5AgentFailure = Get-Dlss5InnermostMessage $_.Exception'; Above = '    catch {'; Below = '        # Only a failed create-new write carries an owned snapshot' }
+    'Invoke-PluriBotInteractiveAgent' = @(
+        [pscustomobject]@{ Line = '    $script:PluriBotAgentPromptWritten = $false'; Above = '    $script:PluriBotAgentStarted = $false'; Below = '    $script:PluriBotAgentFailure = $null' },
+        [pscustomobject]@{ Line = '    $script:PluriBotAgentFailure = $null'; Above = '    $script:PluriBotAgentPromptWritten = $false'; Below = '    if ($PromptId -cnotmatch ' },
+        [pscustomobject]@{ Line = '        $script:PluriBotAgentPromptWritten = $true'; Above = '        $written.Add([pscustomobject]@{ Snapshot = (Write-PluriBotGuardedNewFile -Path $promptPath '; Below = '        $batchAgent = ' },
+        [pscustomobject]@{ Line = '        $script:PluriBotAgentFailure = Get-PluriBotInnermostMessage $_.Exception'; Above = '    catch {'; Below = '        # Only a failed create-new write carries an owned snapshot' }
     )
 }
 
@@ -59,4 +59,4 @@ $changed = @($names | Where-Object {
 if ($changed.Count -gt 0) { throw ('Host launch functions changed: ' + ($changed -join ', ')) }
 $listed = 0
 foreach ($name in $statusLines.Keys) { $listed += $statusLines[$name].Count }
-'host launch functions unchanged from the baseline: ' + $names.Count + ', apart from ' + $listed + ' status lines in Invoke-Dlss5InteractiveAgent'
+'host launch functions unchanged from the baseline: ' + $names.Count + ', apart from ' + $listed + ' status lines in Invoke-PluriBotInteractiveAgent'

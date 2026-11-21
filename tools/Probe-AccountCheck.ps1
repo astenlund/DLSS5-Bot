@@ -15,11 +15,11 @@ $shim = Join-Path $scratch 'claude.cmd'
 [IO.File]::WriteAllText($shim, "@echo off`r`n`"$direct`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
 $records = [Collections.Generic.List[object]]::new()
 foreach ($route in @(@('direct', $direct), @('cmd shim', $shim))) {
-    $result = Invoke-Dlss5BoundedCapture -FilePath $route[1] -Arguments @('auth', 'status', '--json') -TimeoutMilliseconds 30000 -NoInput
+    $result = Invoke-PluriBotBoundedCapture -FilePath $route[1] -Arguments @('auth', 'status', '--json') -TimeoutMilliseconds 30000 -NoInput
     $record = [ordered]@{ route = $route[0]; command = [IO.Path]::GetFileName($route[1]); timed_out = $result.TimedOut; exit_code = $result.ExitCode; parsed = $false; fields = @(); logged_in_kind = $null; email_kind = $null; email_domain = $null }
     if (-not $result.TimedOut) {
         try {
-            $fields = ConvertFrom-Dlss5JsonObject -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($result.Output.Trim())) -Limit $script:Dlss5ConfigByteLimit
+            $fields = ConvertFrom-PluriBotJsonObject -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($result.Output.Trim())) -Limit $script:PluriBotConfigByteLimit
             $record.parsed = $true
             $record.fields = @($fields.Keys | Sort-Object)
             if ($fields.ContainsKey('loggedIn')) { $record.logged_in_kind = [string]$fields['loggedIn'].ValueKind }

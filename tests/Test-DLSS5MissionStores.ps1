@@ -1,5 +1,5 @@
 # Loaded by the release suite after the mission file removal cases: the mission memory store and post-run check cases added in v57.
-if ($null -eq (Get-Command Get-Dlss5MissionStores -ErrorAction SilentlyContinue)) {
+if ($null -eq (Get-Command Get-PluriBotMissionStores -ErrorAction SilentlyContinue)) {
     $script:Failures.Add('FAIL mission stores cases: the updater under test has no mission stores')
     return
 }
@@ -7,14 +7,14 @@ if ($null -eq (Get-Command Get-Dlss5MissionStores -ErrorAction SilentlyContinue)
 function ConvertTo-Dlss5TestProject {
     param([Parameter(Mandatory=$true)][string]$MissionId, [string]$Extra = '')
 
-    return ConvertFrom-Dlss5ProjectConfig -Bytes $script:PackageUtf8.GetBytes('{"mission_id":"' + $MissionId + '","rerun":false' + $Extra + '}') -Strict
+    return ConvertFrom-PluriBotProjectConfig -Bytes $script:PackageUtf8.GetBytes('{"mission_id":"' + $MissionId + '","rerun":false' + $Extra + '}') -Strict
 }
 
 function New-Dlss5FreeFormPackageBytes {
     param([Parameter(Mandatory=$true)][string]$Stores, [AllowNull()][string[]]$State = $null)
 
     # A plain package declaring the given stores and placing the generated rules in its template.
-    $mission = $script:PackageUtf8.GetString([byte[]](Get-Dlss5BootstrapIdentity -Bytes (New-Dlss5PlainPackageBytes)).MissionFiles['MISSION.md'])
+    $mission = $script:PackageUtf8.GetString([byte[]](Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PlainPackageBytes)).MissionFiles['MISSION.md'])
     $files = [ordered]@{
         'MISSION.md' = $script:PackageUtf8.GetBytes($mission.Replace('Hello from {{package_dir}}.', 'Hello from {{package_dir}}.' + $script:PackageNewline + '{{stores}}'))
         'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"note-taker","rerun":false,"stores":' + $Stores + '}' + $script:PackageNewline)
@@ -28,9 +28,9 @@ function New-Dlss5DeclaredDlssBytes {
 
     # The published DLSS mission with only the given stores and checks; the placeholders of the other slots are written out as plain words.
     $mission = $script:PackageUtf8.GetString([byte[]]$script:CandidateIdentity.MissionFiles['MISSION.md'])
-    foreach ($slot in $script:Dlss5StoreSlots) {
+    foreach ($slot in $script:PluriBotStoreSlots) {
         if ($slot -cin $Slots) { continue }
-        foreach ($name in $script:Dlss5StorePlaceholders[$slot]) { $mission = $mission.Replace('{{' + $name + '}}', $name) }
+        foreach ($name in $script:PluriBotStorePlaceholders[$slot]) { $mission = $mission.Replace('{{' + $name + '}}', $name) }
     }
     if ($Slots.Count -eq 0) { $mission = $mission.Replace('{{stores}}', 'No stores.') }
     $declared = [string]::Join(',', @($Slots | ForEach-Object { '"' + $_ + '":"keyed"' }))
@@ -74,10 +74,10 @@ $script:StoreArgsStubLine = 'if defined DLSS5_TEST_ARGS_PATH echo %*> "%DLSS5_TE
 
 Invoke-Dlss5Case 'mission stores declarations parse, refuse every illegal form, default literally and survive the project writer' {
     $project = ConvertTo-Dlss5TestProject 'note-taker' ',"stores":{"knowledge":"free-form","target":"free-form"},"post_run_checks":[]'
-    Assert-Dlss5Equal (@((Get-Dlss5ProjectStores $project).Keys) -join ',') 'target,knowledge' 'The declared slots were not read in slot order.'
-    Assert-Dlss5Equal (Get-Dlss5ProjectPostRunChecks $project).Count 0 'An empty check list did not mean no checks.'
+    Assert-Dlss5Equal (@((Get-PluriBotProjectStores $project).Keys) -join ',') 'target,knowledge' 'The declared slots were not read in slot order.'
+    Assert-Dlss5Equal (Get-PluriBotProjectPostRunChecks $project).Count 0 'An empty check list did not mean no checks.'
     $dlss = ConvertTo-Dlss5TestProject 'dlss5' ',"stores":{"target":"keyed"},"post_run_checks":["display-targets"]'
-    Assert-Dlss5Equal ((Get-Dlss5ProjectPostRunChecks $dlss) -join ',') 'display-targets' 'The declared check was not read.'
+    Assert-Dlss5Equal ((Get-PluriBotProjectPostRunChecks $dlss) -join ',') 'display-targets' 'The declared check was not read.'
     $illegal = [ordered]@{
         'an unknown slot' = @('note-taker', ',"stores":{"other":"free-form"}')
         'a slot differing in case' = @('note-taker', ',"stores":{"Target":"free-form"}')
@@ -95,18 +95,18 @@ Invoke-Dlss5Case 'mission stores declarations parse, refuse every illegal form, 
     foreach ($name in $illegal.Keys) { Assert-Dlss5Throws { $null = ConvertTo-Dlss5TestProject $illegal[$name][0] $illegal[$name][1] } ([FormatException]) "PROJECT.json accepted $name." }
     # An absent field means what the mission had before v57, whatever is declared elsewhere.
     $bare = ConvertTo-Dlss5TestProject 'dlss5'
-    Assert-Dlss5Equal (@((Get-Dlss5ProjectStores $bare).Values) -join ',') 'keyed,keyed,keyed' 'An absent stores field did not default to all three keyed stores for dlss5.'
-    Assert-Dlss5Equal ((Get-Dlss5ProjectPostRunChecks $bare) -join ',') 'display-targets' 'An absent check list did not default to the display check for dlss5.'
+    Assert-Dlss5Equal (@((Get-PluriBotProjectStores $bare).Values) -join ',') 'keyed,keyed,keyed' 'An absent stores field did not default to all three keyed stores for dlss5.'
+    Assert-Dlss5Equal ((Get-PluriBotProjectPostRunChecks $bare) -join ',') 'display-targets' 'An absent check list did not default to the display check for dlss5.'
     $plain = ConvertTo-Dlss5TestProject 'note-taker'
-    Assert-Dlss5True ((Get-Dlss5ProjectStores $plain).Count -eq 0 -and (Get-Dlss5ProjectPostRunChecks $plain).Count -eq 0) 'An absent field gave another mission stores or checks.'
+    Assert-Dlss5True ((Get-PluriBotProjectStores $plain).Count -eq 0 -and (Get-PluriBotProjectPostRunChecks $plain).Count -eq 0) 'An absent field gave another mission stores or checks.'
     $older = [pscustomobject]@{ MissionId = 'dlss5' }
-    Assert-Dlss5Equal (Get-Dlss5ProjectStores $older).Count 3 'A project built before v57 did not take the historical stores.'
+    Assert-Dlss5Equal (Get-PluriBotProjectStores $older).Count 3 'A project built before v57 did not take the historical stores.'
     # The writer keeps an absent field absent and a present field present.
-    $absent = $script:PackageUtf8.GetString((ConvertTo-Dlss5ProjectConfigBytes $bare))
+    $absent = $script:PackageUtf8.GetString((ConvertTo-PluriBotProjectConfigBytes $bare))
     Assert-Dlss5True (-not $absent.Contains('stores') -and -not $absent.Contains('post_run_checks')) "The writer invented a declaration: $absent"
-    $present = ConvertFrom-Dlss5ProjectConfig -Bytes (ConvertTo-Dlss5ProjectConfigBytes $dlss) -Strict
+    $present = ConvertFrom-PluriBotProjectConfig -Bytes (ConvertTo-PluriBotProjectConfigBytes $dlss) -Strict
     Assert-Dlss5True ($present.Stores.Count -eq 1 -and $present.Stores['target'] -ceq 'keyed' -and (@($present.PostRunChecks) -join ',') -ceq 'display-targets') 'The writer lost a declaration.'
-    $empty = ConvertFrom-Dlss5ProjectConfig -Bytes (ConvertTo-Dlss5ProjectConfigBytes (ConvertTo-Dlss5TestProject 'dlss5' ',"stores":{},"post_run_checks":[]')) -Strict
+    $empty = ConvertFrom-PluriBotProjectConfig -Bytes (ConvertTo-PluriBotProjectConfigBytes (ConvertTo-Dlss5TestProject 'dlss5' ',"stores":{},"post_run_checks":[]')) -Strict
     Assert-Dlss5True ($empty.Stores.Count -eq 0 -and @($empty.PostRunChecks).Count -eq 0) 'The writer turned an explicit empty declaration into the default.'
     # The published packages declare what the spec says.
     Assert-Dlss5Equal (@($script:CandidateIdentity.Project.Stores.Keys) -join ',') 'target,machine,knowledge' 'The published DLSS mission does not declare its stores explicitly.'
@@ -119,26 +119,26 @@ Invoke-Dlss5Case 'mission stores placeholders follow the declared slots, and the
     $missionText = $script:PackageUtf8.GetString([byte[]]$files['MISSION.md'])
     $projectText = $script:PackageUtf8.GetString([byte[]]$files['PROJECT.json'])
     $withProject = { param([string]$Stores) $copy = [ordered]@{}; foreach ($name in $files.Keys) { $copy[$name] = $files[$name] }; $copy['PROJECT.json'] = $script:PackageUtf8.GetBytes($projectText.Replace('"stores":{"target":"keyed","machine":"keyed","knowledge":"keyed"},"post_run_checks":["display-targets"]', '"stores":{' + $Stores + '},"post_run_checks":[]')); return $copy }
-    $null = Get-Dlss5MissionTemplate -Files $files -MissionId 'dlss5'
-    foreach ($slot in $script:Dlss5StoreSlots) {
-        $others = [string]::Join(',', @($script:Dlss5StoreSlots | Where-Object { $_ -cne $slot } | ForEach-Object { '"' + $_ + '":"keyed"' }))
-        Assert-Dlss5Throws { $null = Get-Dlss5MissionTemplate -Files (& $withProject $others) -MissionId 'dlss5' } ([FormatException]) "A template kept naming the placeholders of the undeclared $slot slot."
+    $null = Get-PluriBotMissionTemplate -Files $files -MissionId 'dlss5'
+    foreach ($slot in $script:PluriBotStoreSlots) {
+        $others = [string]::Join(',', @($script:PluriBotStoreSlots | Where-Object { $_ -cne $slot } | ForEach-Object { '"' + $_ + '":"keyed"' }))
+        Assert-Dlss5Throws { $null = Get-PluriBotMissionTemplate -Files (& $withProject $others) -MissionId 'dlss5' } ([FormatException]) "A template kept naming the placeholders of the undeclared $slot slot."
     }
     $plain = [ordered]@{}
-    $plainFiles = (Get-Dlss5BootstrapIdentity -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form"}')).MissionFiles
+    $plainFiles = (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form"}')).MissionFiles
     foreach ($name in $plainFiles.Keys) { $plain[$name] = $plainFiles[$name] }
-    $null = Get-Dlss5MissionTemplate -Files $plain -MissionId 'note-taker'
+    $null = Get-PluriBotMissionTemplate -Files $plain -MissionId 'note-taker'
     $text = $script:PackageUtf8.GetString([byte[]]$plain['MISSION.md'])
     $variant = { param([string]$Mission, [string]$Project) $copy = [ordered]@{}; foreach ($name in $plain.Keys) { $copy[$name] = $plain[$name] }; $copy['MISSION.md'] = $script:PackageUtf8.GetBytes($Mission); if ($Project.Length -gt 0) { $copy['PROJECT.json'] = $script:PackageUtf8.GetBytes($Project + $script:PackageNewline) }; return $copy }
-    Assert-Dlss5Throws { $null = Get-Dlss5MissionTemplate -Files (& $variant $text.Replace('{{stores}}', 'none') '') -MissionId 'note-taker' } ([FormatException]) 'A mission with stores was accepted without the generated rules.'
-    Assert-Dlss5Throws { $null = Get-Dlss5MissionTemplate -Files (& $variant $text.Replace('{{stores}}', '{{stores}}{{stores}}') '') -MissionId 'note-taker' } ([FormatException]) 'The generated rules were accepted twice.'
-    Assert-Dlss5Throws { $null = Get-Dlss5MissionTemplate -Files (& $variant $text.Replace('Greet.', 'Greet. {{stores}}') '') -MissionId 'note-taker' } ([FormatException]) 'The generated rules were accepted in a mode part.'
-    Assert-Dlss5Throws { $null = Get-Dlss5MissionTemplate -Files (& $variant $text '{"mission_id":"note-taker","rerun":false}') -MissionId 'note-taker' } ([FormatException]) 'A mission without stores was accepted naming the generated rules.'
+    Assert-Dlss5Throws { $null = Get-PluriBotMissionTemplate -Files (& $variant $text.Replace('{{stores}}', 'none') '') -MissionId 'note-taker' } ([FormatException]) 'A mission with stores was accepted without the generated rules.'
+    Assert-Dlss5Throws { $null = Get-PluriBotMissionTemplate -Files (& $variant $text.Replace('{{stores}}', '{{stores}}{{stores}}') '') -MissionId 'note-taker' } ([FormatException]) 'The generated rules were accepted twice.'
+    Assert-Dlss5Throws { $null = Get-PluriBotMissionTemplate -Files (& $variant $text.Replace('Greet.', 'Greet. {{stores}}') '') -MissionId 'note-taker' } ([FormatException]) 'The generated rules were accepted in a mode part.'
+    Assert-Dlss5Throws { $null = Get-PluriBotMissionTemplate -Files (& $variant $text '{"mission_id":"note-taker","rerun":false}') -MissionId 'note-taker' } ([FormatException]) 'A mission without stores was accepted naming the generated rules.'
     Assert-Dlss5True ($missionText.Contains('{{stores}}') -and -not $missionText.Contains('External notes write safety')) 'The DLSS template still carries the write safety block.'
 }
 
 Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and free-form rules list each store with its protocol' {
-    $render = { param([string[]]$Slots) Get-Dlss5KeyedStoreRules -Slots $Slots -EngineFilePath 'C:\Store\engine\ENGINE.md' }
+    $render = { param([string[]]$Slots) Get-PluriBotKeyedStoreRules -Slots $Slots -EngineFilePath 'C:\Store\engine\ENGINE.md' }
     $all = & $render @('target', 'machine', 'knowledge')
     foreach ($expected in @('any of the three notes files', 'All three files require', 'between game, machine, and shared-project ownership.', 'Local\DLSS5-ADDER-MACHINE-NOTES', ' Game notes', 'do not use the machine mutex', 'remove them. Current trust is in the engine file C:\Store\engine\ENGINE.md. The engine file')) { Assert-Dlss5True ($all.Contains($expected)) "The full rules lack: $expected" }
     $two = & $render @('target', 'knowledge')
@@ -158,15 +158,15 @@ Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and 
     $knowledgeOnly = & $render @('knowledge')
     Assert-Dlss5True ($knowledgeOnly.Contains('the notes file') -and $knowledgeOnly.Contains('The file requires') -and $knowledgeOnly.Contains('     in their documented order.' + [char]13)) "The knowledge-only rules were wrong: $knowledgeOnly"
     Assert-Dlss5True (-not $knowledgeOnly.Contains('.bootstrap.lock') -and -not $knowledgeOnly.Contains('bootstrap_ keys') -and -not $knowledgeOnly.Contains('Game notes') -and -not $knowledgeOnly.Contains('crosses between')) "The knowledge-only rules named an undeclared store: $knowledgeOnly"
-    Assert-Dlss5Equal (Get-Dlss5StoreRulesText -Stores @()) '' 'A mission without stores rendered rules.'
+    Assert-Dlss5Equal (Get-PluriBotStoreRulesText -Stores @()) '' 'A mission without stores rendered rules.'
     Invoke-Dlss5PackageInteraction -Name 'mission-stores-rules' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form","machine":"free-form"}') -Action {
         param($PackagePath, $Game)
-        $stores = Get-Dlss5MissionStores -Project $script:Dlss5ExecutingIdentity.Project -PackagePath $PackagePath
+        $stores = Get-PluriBotMissionStores -Project $script:PluriBotExecutingIdentity.Project -PackagePath $PackagePath
         Assert-Dlss5Equal $stores[0].Path (Join-Path $Game 'note-taker.notes.md') 'The target store is not beside the package.'
-        Assert-Dlss5Equal $stores[1].Path (Get-Dlss5StorePath 'missions\note-taker\MACHINE.md') 'The machine store is not in the mission folder.'
+        Assert-Dlss5Equal $stores[1].Path (Get-PluriBotStorePath 'missions\note-taker\MACHINE.md') 'The machine store is not in the mission folder.'
         Assert-Dlss5Equal $stores[0].Mutex '' 'A target store took a mutex.'
         Assert-Dlss5Equal $stores[1].Mutex 'Local\DLSS5-ADDER-STORE-note-taker-machine' 'The machine store took the wrong mutex.'
-        $rules = Get-Dlss5StoreRulesText -Stores $stores
+        $rules = Get-PluriBotStoreRulesText -Stores $stores
         foreach ($expected in @($stores[0].Path, $stores[1].Path, 'Read each store at the start', 'at most 1 MiB', 'create-new semantics', 'retain the candidate', 'hold the named mutex Local\DLSS5-ADDER-STORE-note-taker-machine')) { Assert-Dlss5True ($rules.Contains($expected)) "The free-form rules lack: $expected" }
         Assert-Dlss5True (-not $rules.Contains('### key: value')) 'The free-form rules carry the keyed grammar.'
     }
@@ -175,17 +175,17 @@ Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and 
 Invoke-Dlss5Case 'mission stores seed a missing free-form store, refuse a damaged one, and use the store mutex' {
     Invoke-Dlss5PackageInteraction -Name 'mission-stores-free-form' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form","knowledge":"free-form"}') -Action {
         param($PackagePath, $Game)
-        $stores = Get-Dlss5MissionStores -Project $script:Dlss5ExecutingIdentity.Project -PackagePath $PackagePath
-        Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker'
+        $stores = Get-PluriBotMissionStores -Project $script:PluriBotExecutingIdentity.Project -PackagePath $PackagePath
+        Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
         Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[0].Path)) ("# note-taker: target store`r`n") 'The target store was not seeded.'
         Assert-Dlss5True (Test-Path -LiteralPath $stores[1].Path -PathType Leaf) 'The knowledge store was not seeded.'
-        Assert-Dlss5MissionStoresAfterSession -Stores $stores
+        Assert-PluriBotMissionStoresAfterSession -Stores $stores
         # Existing content is kept.
         [IO.File]::WriteAllText($stores[0].Path, "kept`r`n", [Text.UTF8Encoding]::new($false))
-        Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker'
+        Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
         Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[0].Path)) "kept`r`n" 'A second launch rewrote the store.'
         # Only the size is wrong here: the bytes are valid UTF-8 and end with a CRLF newline.
-        $oversized = [byte[]]::new($script:Dlss5StoreByteLimit + 2)
+        $oversized = [byte[]]::new($script:PluriBotStoreByteLimit + 2)
         $oversized[-2] = 13
         $oversized[-1] = 10
         $bad = [ordered]@{
@@ -208,7 +208,7 @@ Invoke-Dlss5Case 'mission stores seed a missing free-form store, refuse a damage
         }
         foreach ($name in $bad.Keys) {
             [IO.File]::WriteAllBytes($stores[0].Path, $bad[$name])
-            foreach ($moment in @(@('at launch', { Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker' }), @('after the session', { Assert-Dlss5MissionStoresAfterSession -Stores $stores }))) {
+            foreach ($moment in @(@('at launch', { Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker' }), @('after the session', { Assert-PluriBotMissionStoresAfterSession -Stores $stores }))) {
                 $refusal = $null
                 try { & $moment[1] }
                 catch { $refusal = $_.Exception }
@@ -216,22 +216,22 @@ Invoke-Dlss5Case 'mission stores seed a missing free-form store, refuse a damage
                 Assert-Dlss5Equal $refusal.Message ($stores[0].Path + ': ' + $reasons[$name]) "A store with $name was refused for another reason $($moment[0])."
             }
         }
-        $atLimit = [byte[]]::new($script:Dlss5StoreByteLimit)
+        $atLimit = [byte[]]::new($script:PluriBotStoreByteLimit)
         $atLimit[-2] = 13
         $atLimit[-1] = 10
         [IO.File]::WriteAllBytes($stores[0].Path, $atLimit)
-        Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker'
-        Assert-Dlss5MissionStoresAfterSession -Stores $stores
+        Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
+        Assert-PluriBotMissionStoresAfterSession -Stores $stores
         [IO.File]::Delete($stores[0].Path)
-        Assert-Dlss5Throws { Assert-Dlss5MissionStoresAfterSession -Stores $stores } ([IO.InvalidDataException]) 'A missing store passed after the session.'
+        Assert-Dlss5Throws { Assert-PluriBotMissionStoresAfterSession -Stores $stores } ([IO.InvalidDataException]) 'A missing store passed after the session.'
         $used = [Collections.Generic.List[string]]::new()
         $subjects = [Collections.Generic.List[string]]::new()
-        function Invoke-Dlss5MachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $used.Add($MutexName); $subjects.Add($LockSubject); return & $Action }
-        Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker'
+        function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $used.Add($MutexName); $subjects.Add($LockSubject); return & $Action }
+        Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
         Assert-Dlss5Equal ($used -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'Only the knowledge store should take its mutex.'
         Assert-Dlss5Equal ($subjects -join ',') ('knowledge store (' + $stores[1].Path + ')') 'A lock failure would not name the store path.'
         $used.Clear()
-        Assert-Dlss5MissionStoresAfterSession -Stores $stores
+        Assert-PluriBotMissionStoresAfterSession -Stores $stores
         Assert-Dlss5Equal ($used -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'The check after the session did not take the store mutex.'
     }
 }
@@ -377,8 +377,8 @@ Invoke-Dlss5Case 'mission stores run the display check only when declared, still
     Assert-Dlss5True ($record['session_status'] -ceq 'display_selection_pending' -and ([string]$record['display_check']).StartsWith('pending: ', [StringComparison]::Ordinal)) 'The pending finding was not recorded.'
     $task = Invoke-Dlss5StoreExecute -Fixture $declared -Task @('just look around')
     Assert-Dlss5Equal $task.ExitCode 0 "A task session ran the check: $($task.StandardOutput) $($task.StandardError)"
-    Assert-Dlss5Equal (Get-Dlss5PostRunFinding -Name 'display-targets' -GameNotes ([ordered]@{})) 'At least one gameplay target display is required before completion.' 'The check lost its incomplete outcome.'
-    Assert-Dlss5Throws { Get-Dlss5PostRunFinding -Name 'other' -GameNotes ([ordered]@{}) } ([ArgumentException]) 'An unknown check ran.'
+    Assert-Dlss5Equal (Get-PluriBotPostRunFinding -Name 'display-targets' -GameNotes ([ordered]@{})) 'At least one gameplay target display is required before completion.' 'The check lost its incomplete outcome.'
+    Assert-Dlss5Throws { Get-PluriBotPostRunFinding -Name 'other' -GameNotes ([ordered]@{}) } ([ArgumentException]) 'An unknown check ran.'
 }
 
 Invoke-Dlss5Case 'mission stores notes validation reports pass, finding and damage as the session end judges the notes, and writes nothing' {
@@ -398,7 +398,7 @@ Invoke-Dlss5Case 'mission stores notes validation reports pass, finding and dama
         $record = [ordered]@{ alias = 'Desk'; observed_name = 'Desk monitor'; role = 'primary'; availability = 'active'; match_status = 'matched'; runtime_status = 'verified'; visual_status = 'passed'; settings = 'DLSS quality'; last_checked = '2026-11-06T23:17:27+01:00' }
         foreach ($suffix in $record.Keys) { $notes["target_display.desk.$suffix"] = $record[$suffix] }
         foreach ($key in $Changes.Keys) { if ($null -eq $Changes[$key]) { $notes.Remove($key) } else { $notes[$key] = $Changes[$key] } }
-        $text = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
+        $text = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
         [IO.File]::WriteAllText($Fixture.GameNotesPath, $text, [Text.UTF8Encoding]::new($false))
     }
     # An untrusted copy is refused before anything is read, and nothing is reported.
@@ -438,7 +438,7 @@ Invoke-Dlss5Case 'mission stores notes validation reports pass, finding and dama
     & $writeNotes $fixture @{ 'target_display.desk.visual_status' = 'pending' }
     $run = & $validate $fixture
     Assert-Dlss5True ($run.Process.ExitCode -eq 0 -and $run.Report.outcome -ceq 'finding' -and (@($run.Report.findings) -join '|') -ceq 'Primary target display has not completed required runtime and visual validation.') "An incomplete selection was not a finding: $($run.Process.StandardOutput) $($run.Process.StandardError)"
-    [IO.File]::WriteAllText($fixture.GameNotesPath, (ConvertTo-Dlss5NotesDocument -Notes ([ordered]@{ 'schema_version' = '1' }) -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($fixture.GameNotesPath, (ConvertTo-PluriBotNotesDocument -Notes ([ordered]@{ 'schema_version' = '1' }) -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder), [Text.UTF8Encoding]::new($false))
     $run = & $validate $fixture
     Assert-Dlss5True ($run.Report.outcome -ceq 'finding' -and (@($run.Report.findings) -join '|') -ceq 'At least one gameplay target display is required before completion.') "Notes without a target were not a finding: $($run.Process.StandardOutput)"
     # A session holding the folder guard does not block the check, which never takes it.
@@ -502,7 +502,7 @@ Invoke-Dlss5Case 'mission stores notes validation reads only the declared target
 
         return @($process.StandardOutput.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.StartsWith('{', [StringComparison]::Ordinal) })[-1] | ConvertFrom-Json
     }
-    $empty = ConvertTo-Dlss5NotesDocument -Notes ([ordered]@{ 'schema_version' = '1' }) -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
+    $empty = ConvertTo-PluriBotNotesDocument -Notes ([ordered]@{ 'schema_version' = '1' }) -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
     # Without a declared check, notes with no target pass, and the store read still reports damage, as the session end does.
     $noCheck = New-Dlss5StoreLaunchFixture -Name 'notes-validate-no-check' -Bytes (New-Dlss5DeclaredDlssBytes -Slots @('target', 'machine', 'knowledge') -Checks @())
     [IO.File]::WriteAllText($noCheck.GameNotesPath, $empty, [Text.UTF8Encoding]::new($false))
@@ -538,7 +538,7 @@ Invoke-Dlss5Case 'mission stores refuse a Windows device name as the id of a mis
         $null = ConvertTo-Dlss5TestProject -MissionId $id
         $null = ConvertTo-Dlss5TestProject -MissionId $id -Extra ',"stores":{}'
         # The framing reading stays as it was, so a later version's package can still be staged.
-        Assert-Dlss5Equal (ConvertFrom-Dlss5ProjectConfig -Bytes $script:PackageUtf8.GetBytes('{"mission_id":"' + $id + '","stores":{"machine":"free-form"}}')).MissionId $id 'The framing reading refused the id.'
+        Assert-Dlss5Equal (ConvertFrom-PluriBotProjectConfig -Bytes $script:PackageUtf8.GetBytes('{"mission_id":"' + $id + '","stores":{"machine":"free-form"}}')).MissionId $id 'The framing reading refused the id.'
     }
     $message = ''
     try { $null = ConvertTo-Dlss5TestProject -MissionId 'nul' -Extra ',"stores":{"machine":"free-form"}' } catch [FormatException] { $message = $_.Exception.Message }
@@ -550,67 +550,67 @@ Invoke-Dlss5Case 'mission stores refuse a Windows device name as the id of a mis
 
 Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and Clear keeps what the engine relies on' {
     $opened = [Collections.Generic.List[string]]::new()
-    $savedOpen = $script:Dlss5OpenFile
-    $script:Dlss5OpenFile = { param($FilePath) $opened.Add($FilePath) }
+    $savedOpen = $script:PluriBotOpenFile
+    $script:PluriBotOpenFile = { param($FilePath) $opened.Add($FilePath) }
     try {
         Invoke-Dlss5PackageInteraction -Name 'mission-stores-keyed-clear' -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines)) -Action {
             param($PackagePath, $Game)
             $utf8 = [Text.UTF8Encoding]::new($false)
-            $machinePath = Get-Dlss5MachineNotesPath
-            $knowledgePath = Get-Dlss5ProjectKnowledgePath
+            $machinePath = Get-PluriBotMachineNotesPath
+            $knowledgePath = Get-PluriBotProjectKnowledgePath
             $gameNotesPath = Join-Path $Game 'DLSS5-ADDER.md'
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('Escape')
-            Invoke-Dlss5StoreMenu -Path $PackagePath
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('Escape')
+            Invoke-PluriBotStoreMenu -Path $PackagePath
             $output = Get-Dlss5ConsoleText
             Assert-Dlss5True ($output.Contains('Mission stores') -and $output.Contains('  target: ' + $gameNotesPath + ' (not created)') -and $output.Contains('  knowledge: ' + $knowledgePath + ' (not created)')) "The view did not list the stores: $output"
             Assert-Dlss5True (-not $output.Contains('Open the target store') -and -not $output.Contains('Clear the target store')) 'The view offered a store that does not exist.'
             $fingerprint = (Get-GameIdentity -Dir $Game).Fingerprint
-            $notes = New-Dlss5SeededGameNotes -Fingerprint $fingerprint
+            $notes = New-PluriBotSeededGameNotes -Fingerprint $fingerprint
             $notes['game_quirks'] = 'remembered'
-            Write-Dlss5NotesFileAtomically -Path $gameNotesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
-            Write-Dlss5MachineTrustFixture -MachineDirectory (Get-Dlss5StorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+            Write-PluriBotNotesFileAtomically -Path $gameNotesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
+            Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
             $machineText = [IO.File]::ReadAllText($machinePath)
             [IO.File]::WriteAllText($machinePath, $machineText.Replace("### schema_version: 1`r`n", "### schema_version: 1`r`n### hardware_constraints: remembered`r`n### dlssnr_patcher.note: remembered`r`n"), $utf8)
-            $knowledge = New-Dlss5SeededProjectKnowledge
+            $knowledge = New-PluriBotSeededProjectKnowledge
             $knowledge['renodx'] = 'remembered'
-            Write-Dlss5NotesFileAtomically -Path $knowledgePath -Notes $knowledge -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker -KnownOrder $ProjectKnowledgeOrder
+            Write-PluriBotNotesFileAtomically -Path $knowledgePath -Notes $knowledge -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker -KnownOrder $ProjectKnowledgeOrder
             # Open, then a declined Clear, then each Clear.
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('t', 'Enter', 'y', 'Enter', 'Enter', 'Escape')
-            Invoke-Dlss5StoreMenu -Path $PackagePath
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('t', 'Enter', 'y', 'Enter', 'Enter', 'Escape')
+            Invoke-PluriBotStoreMenu -Path $PackagePath
             $output = Get-Dlss5ConsoleText
             Assert-Dlss5True ($opened.Contains($gameNotesPath) -and $output.Contains('Opened ' + $gameNotesPath + '.') -and -not $output.Contains('do not edit it')) "The store did not open as a store: $output"
             Assert-Dlss5True ($output.Contains('Kept; nothing was cleared.') -and $output.Contains('If Git tracks this file, commit the change before the next launch.') -and $output.Contains('Its contents cannot be recovered.')) "The declined Clear was wrong: $output"
-            Assert-Dlss5Equal (Read-Dlss5NotesFile -Path $gameNotesPath -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker)['game_quirks'] 'remembered' 'A declined Clear changed the notes.'
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'h', 'Enter', 'y', 'Enter', 'w', 'Enter', 'y', 'Enter', 'Escape')
+            Assert-Dlss5Equal (Read-PluriBotNotesFile -Path $gameNotesPath -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker)['game_quirks'] 'remembered' 'A declined Clear changed the notes.'
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'h', 'Enter', 'y', 'Enter', 'w', 'Enter', 'y', 'Enter', 'Escape')
             $keyedLocks = [Collections.Generic.List[string]]::new()
             & {
-                function Invoke-Dlss5MachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $keyedLocks.Add($MutexName); return & $Action }
-                Invoke-Dlss5StoreMenu -Path $PackagePath
+                function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $keyedLocks.Add($MutexName); return & $Action }
+                Invoke-PluriBotStoreMenu -Path $PackagePath
             }
             Assert-Dlss5Equal ($keyedLocks -join ',') 'Local\DLSS5-ADDER-MACHINE-NOTES,Local\DLSS5-ADDER-PROJECT-KNOWLEDGE' 'A keyed Clear did not take its store mutex.'
             $output = Get-Dlss5ConsoleText
             Assert-Dlss5True ($output.Contains('Cleared ' + $gameNotesPath + '.') -and $output.Contains('Cleared ' + $machinePath + '.') -and $output.Contains('Cleared ' + $knowledgePath + '.')) "A Clear was not reported: $output"
-            $clearedGame = Read-Dlss5NotesFile -Path $gameNotesPath -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker
+            $clearedGame = Read-PluriBotNotesFile -Path $gameNotesPath -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker
             Assert-Dlss5True ($clearedGame['game_quirks'] -ceq '' -and $clearedGame['game_fingerprint'] -ceq $fingerprint) 'Clear lost the fingerprint or kept the memory of the game notes.'
-            $clearedMachine = Read-Dlss5NotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
+            $clearedMachine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
             Assert-Dlss5True (-not $clearedMachine.Contains('hardware_constraints') -and -not $clearedMachine.Contains('dlssnr_patcher.note')) 'Clear kept the mission memory of the machine notes.'
             Assert-Dlss5Equal $clearedMachine[('bootstrap_checksum.' + $script:CandidateVersion)] $script:CandidateIdentity.Sha256 'Clear lost the whole-file trust entry.'
             Assert-Dlss5Equal $clearedMachine[('bootstrap_engine_checksum.' + $script:CandidateVersion)] $script:CandidateIdentity.EngineSha256 'Clear lost the engine trust entry.'
-            $clearedKnowledge = Read-Dlss5NotesFile -Path $knowledgePath -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
+            $clearedKnowledge = Read-PluriBotNotesFile -Path $knowledgePath -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
             Assert-Dlss5True ($clearedKnowledge['renodx'] -ceq '' -and $clearedKnowledge['status'] -ceq 'empty') 'Clear did not empty the knowledge.'
             # A pending legacy marker and unreadable files refuse, leaving the file alone.
-            $notes = New-Dlss5SeededGameNotes -Fingerprint $fingerprint
+            $notes = New-PluriBotSeededGameNotes -Fingerprint $fingerprint
             $notes['transaction_status'] = 'stage 2: pending'
-            Write-Dlss5NotesFileAtomically -Path $gameNotesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
+            Write-PluriBotNotesFileAtomically -Path $gameNotesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
             $held = [IO.File]::ReadAllBytes($gameNotesPath)
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
-            Invoke-Dlss5StoreMenu -Path $PackagePath
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
+            Invoke-PluriBotStoreMenu -Path $PackagePath
             Assert-Dlss5True ((Get-Dlss5ConsoleText).Contains('Not cleared: the store still holds a pending transaction marker.')) "The pending marker did not refuse: $(Get-Dlss5ConsoleText)"
-            Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($gameNotesPath)) -Right $held) 'A refused Clear changed the notes.'
+            Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($gameNotesPath)) -Right $held) 'A refused Clear changed the notes.'
             foreach ($broken in @(@('y', $gameNotesPath), @('h', $machinePath), @('w', $knowledgePath))) {
                 [IO.File]::WriteAllText($broken[1], "broken`r`n", $utf8)
-                $script:Dlss5Console = New-Dlss5SubstitutedConsole @($broken[0], 'Enter', 'y', 'Enter', 'Escape')
-                Invoke-Dlss5StoreMenu -Path $PackagePath
+                $script:PluriBotConsole = New-Dlss5SubstitutedConsole @($broken[0], 'Enter', 'y', 'Enter', 'Escape')
+                Invoke-PluriBotStoreMenu -Path $PackagePath
                 Assert-Dlss5True ((Get-Dlss5ConsoleText).Contains('Not cleared:')) "An unreadable store did not refuse: $(Get-Dlss5ConsoleText)"
                 Assert-Dlss5Equal ([IO.File]::ReadAllText($broken[1])) "broken`r`n" 'A refused Clear changed an unreadable store.'
             }
@@ -618,33 +618,33 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
         $root = Join-Path $script:ScratchRoot 'mission-stores-free-clear'
         Invoke-Dlss5PackageInteraction -Name 'mission-stores-free-clear' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form","knowledge":"free-form"}' -State (New-Dlss5StateLines)) -Action {
             param($PackagePath, $Game)
-            $stores = Get-Dlss5MissionStores -Project $script:Dlss5ExecutingIdentity.Project -PackagePath $PackagePath
-            Initialize-Dlss5MissionStores -Stores $stores -MissionId 'note-taker'
+            $stores = Get-PluriBotMissionStores -Project $script:PluriBotExecutingIdentity.Project -PackagePath $PackagePath
+            Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
             $seed = [IO.File]::ReadAllText($stores[0].Path)
             [IO.File]::WriteAllText($stores[0].Path, "remembered`r`n", [Text.UTF8Encoding]::new($false))
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
-            Invoke-Dlss5StoreMenu -Path $PackagePath
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
+            Invoke-PluriBotStoreMenu -Path $PackagePath
             Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[0].Path)) $seed "Clear did not restore the seed: $(Get-Dlss5ConsoleText)"
             Assert-Dlss5True (-not (Get-Dlss5ConsoleText).Contains('If Git tracks this file')) 'A free-form Clear spoke of Git.'
             # A store far over the size limit fails validation at launch, and Clear is the way out of that.
             [IO.File]::WriteAllBytes($stores[0].Path, [byte[]]::new(5MB))
-            $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
-            Invoke-Dlss5StoreMenu -Path $PackagePath
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
+            Invoke-PluriBotStoreMenu -Path $PackagePath
             Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[0].Path)) $seed "Clear did not reset an oversized store: $(Get-Dlss5ConsoleText)"
             Assert-Dlss5Equal @(Get-ChildItem -LiteralPath $Game -Force -Filter '.note-taker.notes.md.*').Count 0 'Clear left a candidate or rollback file beside the store.'
             # A candidate left by a failed create-new write is reported by its path, and the store stays as it was.
             [IO.File]::WriteAllText($stores[0].Path, "remembered`r`n", [Text.UTF8Encoding]::new($false))
-            $realWrite = ${function:Write-Dlss5GuardedNewFile}
+            $realWrite = ${function:Write-PluriBotGuardedNewFile}
             & {
-                function Write-Dlss5GuardedNewFile {
+                function Write-PluriBotGuardedNewFile {
                     param([string]$Path, [byte[]]$Bytes, [switch]$GamePath)
                     $snapshot = & $realWrite -Path $Path -Bytes $Bytes -GamePath:$GamePath
                     $failure = [IO.IOException]::new('Created file readback differs.')
                     $failure.Data['OwnedSnapshot'] = $snapshot
                     throw $failure
                 }
-                $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
-                Invoke-Dlss5StoreMenu -Path $PackagePath
+                $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'y', 'Enter', 'Escape')
+                Invoke-PluriBotStoreMenu -Path $PackagePath
             }
             $retained = @(Get-ChildItem -LiteralPath $Game -Force -Filter '.note-taker.notes.md.candidate-*')
             Assert-Dlss5Equal $retained.Count 1 'A failed create-new write did not leave its candidate.'
@@ -655,8 +655,8 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             $plainFailure = [IO.IOException]::new('Could not create the candidate.')
             $caught = [Collections.Generic.List[Exception]]::new()
             & {
-                function Write-Dlss5GuardedNewFile { param([string]$Path, [byte[]]$Bytes, [switch]$GamePath) throw $plainFailure }
-                try { Invoke-Dlss5AtomicReplacement -Path $stores[0].Path -Bytes ([byte[]]@(65)) -GamePath:$stores[0].GamePath } catch { $caught.Add($_.Exception) }
+                function Write-PluriBotGuardedNewFile { param([string]$Path, [byte[]]$Bytes, [switch]$GamePath) throw $plainFailure }
+                try { Invoke-PluriBotAtomicReplacement -Path $stores[0].Path -Bytes ([byte[]]@(65)) -GamePath:$stores[0].GamePath } catch { $caught.Add($_.Exception) }
             }
             Assert-Dlss5True ($caught.Count -eq 1 -and [object]::ReferenceEquals($caught[0], $plainFailure)) 'A failure without a snapshot was not rethrown unchanged.'
             Assert-Dlss5True (-not $caught[0].Data.Contains('CandidatePath')) 'A failure without a snapshot claimed a retained candidate.'
@@ -666,8 +666,8 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             [IO.File]::WriteAllText($stores[1].Path, "remembered`r`n", [Text.UTF8Encoding]::new($false))
             $locked = [Collections.Generic.List[string]]::new()
             & {
-                function Invoke-Dlss5MachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $locked.Add($MutexName); return & $Action }
-                Clear-Dlss5MissionStore -Path $PackagePath -Store $stores[1]
+                function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $locked.Add($MutexName); return & $Action }
+                Clear-PluriBotMissionStore -Path $PackagePath -Store $stores[1]
             }
             Assert-Dlss5Equal ($locked -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'Clear did not take the store mutex.'
             Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[1].Path)) "# note-taker: knowledge store`r`n" 'Clear did not reset the store with a mutex.'
@@ -675,28 +675,28 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             $holder = Start-Dlss5GuardHolder -Package $PackagePath -LocalAppData (Join-Path $root 'localappdata')
             try {
                 [IO.File]::WriteAllText($stores[0].Path, "remembered`r`n", [Text.UTF8Encoding]::new($false))
-                $script:Dlss5Console = New-Dlss5SubstitutedConsole @('y', 'Enter', 'Escape')
-                Invoke-Dlss5StoreMenu -Path $PackagePath
+                $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('y', 'Enter', 'Escape')
+                Invoke-PluriBotStoreMenu -Path $PackagePath
                 Assert-Dlss5True ((Get-Dlss5ConsoleText).Contains('Not cleared:') -and -not (Get-Dlss5ConsoleText).Contains('Its contents cannot be recovered.')) "A held folder did not refuse before the question: $(Get-Dlss5ConsoleText)"
                 Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[0].Path)) "remembered`r`n" 'A refused Clear changed the store.'
-                Assert-Dlss5Throws { Clear-Dlss5MissionStore -Path $PackagePath -Store $stores[0] } ([InvalidOperationException]) 'Clear did not take the folder guard.'
+                Assert-Dlss5Throws { Clear-PluriBotMissionStore -Path $PackagePath -Store $stores[0] } ([InvalidOperationException]) 'Clear did not take the folder guard.'
             }
             finally { Stop-Dlss5GuardHolder $holder }
         }
         # The shared copy lists the machine stores but not a target store.
         $slotRoot = Join-Path $script:ScratchRoot 'mission-stores-slot'
         Invoke-Dlss5WithLocalAppData -Path (Join-Path $slotRoot 'localappdata') -Action {
-            New-Item -ItemType Directory -Force (Get-Dlss5StorePath) | Out-Null
-            $slot = Get-Dlss5StorePath 'DLSS5-ADDER.cmd'
+            New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
+            $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
             [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
-            $saved = $script:Dlss5ExecutingIdentity
-            $script:Dlss5ExecutingIdentity = $script:CandidateIdentity
+            $saved = $script:PluriBotExecutingIdentity
+            $script:PluriBotExecutingIdentity = $script:CandidateIdentity
             try {
-                $view = Get-Dlss5StoreView -Path $slot
+                $view = Get-PluriBotStoreView -Path $slot
                 Assert-Dlss5Equal (@($view.MissionStores | ForEach-Object { $_.Store.Slot }) -join ',') 'machine,knowledge' 'The shared copy listed the wrong stores.'
             }
-            finally { $script:Dlss5ExecutingIdentity = $saved }
+            finally { $script:PluriBotExecutingIdentity = $saved }
         }
     }
-    finally { $script:Dlss5OpenFile = $savedOpen }
+    finally { $script:PluriBotOpenFile = $savedOpen }
 }

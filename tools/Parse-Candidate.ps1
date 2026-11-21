@@ -2,7 +2,8 @@ param([string]$Path = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Parses the payload and reports syntax errors, Dlss5 commands that are called but never defined, and defined functions nobody calls.
+# Parses the payload and reports syntax errors, engine commands (PluriBot, or Dlss5 in the legacy-v67 engine) that are called but never
+# defined, and defined functions nobody calls.
 $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))
 $begin = '### === POWERSHELL_PAYLOAD_' + 'BEGIN ==='
 $end = '### === POWERSHELL_PAYLOAD_' + 'END ==='
@@ -18,7 +19,7 @@ foreach ($command in $ast.FindAll({ param($node) $node -is [Management.Automatio
     $name = $command.GetCommandName()
     if ($null -eq $name) { continue }
     $null = $called.Add($name)
-    if ($name -match '-Dlss5|Dlss5' -and -not $defined.Contains($name)) { 'UNDEFINED {0} at line {1}' -f $name, $command.Extent.StartLineNumber }
+    if ($name -match 'PluriBot|Dlss5' -and -not $defined.Contains($name)) { 'UNDEFINED {0} at line {1}' -f $name, $command.Extent.StartLineNumber }
 }
 foreach ($name in $defined) { if (-not $called.Contains($name) -and -not $payload.Contains('${function:' + $name + '}')) { 'UNCALLED {0}' -f $name } }
 if ($errors.Count -eq 0) { 'PARSE OK' }

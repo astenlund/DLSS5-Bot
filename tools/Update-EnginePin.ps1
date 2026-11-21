@@ -38,7 +38,9 @@ try {
     [IO.File]::WriteAllBytes($probe, [IO.File]::ReadAllBytes($engine))
     $null = & (Join-Path $PSScriptRoot 'Assemble-Package.ps1') -Package $probe -Mission (Join-Path $root 'mission-dlss5')
     . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $engine))) -SelfPath $engine
-    $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($probe)) -Strict
+    # The legacy-v67 engine names its functions Dlss5, a later one PluriBot.
+    $prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
+    $identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes ([IO.File]::ReadAllBytes($probe)) -Strict
     if ($identity.EngineSha256 -cne $actual) { throw "The release's engine file is not an engine form: a package assembled from it has engine $($identity.EngineSha256)." }
     $newline = [string][char]13 + [char]10
     $pin = '{' + $newline + '  "engine_version": ' + $identity.Version + ',' + $newline + '  "pluri_bot_tag": "' + $Tag + '",' + $newline + '  "pluri_bot_commit": "' + $Commit + '",' + $newline + '  "engine_sha256": "' + $actual + '"' + $newline + '}' + $newline

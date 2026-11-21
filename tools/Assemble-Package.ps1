@@ -26,9 +26,11 @@ if ($begin -eq $close + 1) {
 $bytes = $utf8.GetBytes([string]::Join($newline, $lines))
 
 . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $Package))) -SelfPath $Package
+# The pinned legacy engine names its functions with the Dlss5 prefix and a new-line engine with PluriBot.
+$prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
 $files = [ordered]@{}
 foreach ($file in @(Get-ChildItem -LiteralPath $Mission -File)) { $files[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) }
-$bytes = Set-Dlss5PackageSections -Bytes $bytes -Bodies ([ordered]@{ MISSION = (ConvertTo-Dlss5MissionBody $files); STATE = [string[]]@() })
-$identity = Get-Dlss5BootstrapIdentity -Bytes $bytes -Strict
+$bytes = & ('Set-' + $prefix + 'PackageSections') -Bytes $bytes -Bodies ([ordered]@{ MISSION = (& ('ConvertTo-' + $prefix + 'MissionBody') $files); STATE = [string[]]@() })
+$identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes $bytes -Strict
 [IO.File]::WriteAllBytes($Package, $bytes)
 '{0} version {1} mission {2} engine {3} mission_sha256 {4}' -f $Package, $identity.Version, $identity.MissionId, $identity.EngineSha256, $identity.MissionSha256

@@ -33,7 +33,8 @@ $package = Join-Path $OutputDirectory 'DLSS5-ADDER.cmd'
 [IO.File]::WriteAllBytes($package, [IO.File]::ReadAllBytes($engine))
 $null = & (Join-Path $PSScriptRoot 'Assemble-Package.ps1') -Package $package -Mission (Join-Path $repository 'mission-dlss5')
 . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $engine))) -SelfPath $engine
-$identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($package)) -Strict
+$prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
+$identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes ([IO.File]::ReadAllBytes($package)) -Strict
 if ($identity.EngineSha256 -cne $engineSha256) { throw "The package engine $($identity.EngineSha256) differs from the engine file $engineSha256." }
 if ($identity.Sha256 -cne $identity.PublishedSha256 -or $identity.MissionId -cne 'dlss5') { throw 'The package is not a published DLSS package.' }
 if ($source.kind -ceq 'pin' -and $identity.Version -ne [int]$pin.engine_version) { throw "The vendored engine is version $($identity.Version), but its pin names $($pin.engine_version)." }

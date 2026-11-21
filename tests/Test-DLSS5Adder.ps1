@@ -294,7 +294,7 @@ function Get-Dlss5FixtureLocationRecord {
 
     # The fixture copy's location record in its isolated store, from v53 on, where the session status and the display finding live.
     return Invoke-Dlss5WithLocalAppData -Path $Fixture.LocalAppData -Action {
-        $state = Get-Dlss5LocationState -Location (Get-Dlss5LocationIdentity -PackagePath $Fixture.Updater)
+        $state = Get-PluriBotLocationState -Location (Get-PluriBotLocationIdentity -PackagePath $Fixture.Updater)
         if ($null -eq $state.Record) { throw "The fixture has no location record: $($state.RecordPath)" }
 
         return $state.Record.Notes
@@ -304,7 +304,7 @@ function Get-Dlss5FixtureLocationRecord {
 function Read-Dlss5FixtureEngineFile {
     param([Parameter(Mandatory=$true)]$Fixture)
 
-    return Read-Dlss5NotesFile -Path (Join-Path $Fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker
+    return Read-PluriBotNotesFile -Path (Join-Path $Fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker
 }
 
 function Set-Dlss5FixtureArmed {
@@ -312,13 +312,13 @@ function Set-Dlss5FixtureArmed {
 
     # Writes an armed state into the fixture copy, as Arm would, and returns its identity; an updater without packages is left alone.
     $bytes = [IO.File]::ReadAllBytes($Fixture.Updater)
-    $identity = Get-Dlss5BootstrapIdentity -Bytes $bytes
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return $null }
     if (-not $identity.State.Armed) {
         $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; Update = $null }
-        $bytes = Set-Dlss5PackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-Dlss5StateBody $state) })
+        $bytes = Set-PluriBotPackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($Fixture.Updater, $bytes)
-        $identity = Get-Dlss5BootstrapIdentity -Bytes $bytes
+        $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     }
 
     return $identity
@@ -328,7 +328,7 @@ function Get-Dlss5DiagnoseArguments {
     param([Parameter(Mandatory=$true)]$Fixture)
 
     # A package runs a diagnosis-only session through --internal-diagnose; an updater without packages starts one from a plain launch.
-    $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Fixture.Updater))
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Fixture.Updater))
     if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return ,([string[]]@()) }
 
     return ,([string[]]@('--internal-diagnose'))
@@ -349,14 +349,14 @@ function Invoke-Dlss5IsolatedLaunch {
         $identity = Set-Dlss5FixtureArmed $Fixture
         # An if-expression yielding @() collapses to $null, which a [string[]] variable turns into one empty argument.
         $Arguments = [string[]]@()
-        if ($null -ne $identity) { $Arguments = [string[]]@('--internal-execute', (Get-Dlss5ExpectationToken $identity)) }
+        if ($null -ne $identity) { $Arguments = [string[]]@('--internal-execute', (Get-PluriBotExpectationToken $identity)) }
     }
 
     # The dead proxy makes the background update check fail fast offline instead of querying or staging the published release.
     $variables = @{
-        DLSS5_AGENT_HOST = $Fixture.Stub
+        PLURI_BOT_AGENT_HOST = $Fixture.Stub
         DLSS5_AGENT = $Fixture.Stub
-        DLSS5_CLAUDE_MODEL = 'opus'
+        PLURI_BOT_CLAUDE_MODEL = 'opus'
         LOCALAPPDATA = $Fixture.LocalAppData
         HTTPS_PROXY = 'http://127.0.0.1:9'
         HTTP_PROXY = 'http://127.0.0.1:9'
@@ -381,7 +381,7 @@ function New-Dlss5SectionCapture {
 
 # The updater's mission files. An updater without packages held its instruction text in variables, returned here under their mission names.
 function Get-Dlss5TestMissionFiles {
-    $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
     if ($null -ne $identity.PSObject.Properties['MissionFiles']) { return $identity.MissionFiles }
     $files = [ordered]@{}
     $legacy = [ordered]@{ 'bootstrap-changes' = 'BootstrapChange'; 'cleanup-boundary' = 'Cleanup'; 'local-runtime-build' = 'LocalRuntimeBuild'; 'settings-optimization' = 'Optimization' }
@@ -415,9 +415,9 @@ function Get-Dlss5UpdaterInstructionFile {
 function Get-Dlss5TestPromptSections {
     param([Parameter(Mandatory=$true)][string]$PromptDirectory, [Parameter(Mandatory=$true)][string]$PromptId)
 
-    if (-not (Get-Command Get-Dlss5PromptSections).Parameters.ContainsKey('Files')) { return Get-Dlss5PromptSections -PromptDirectory $PromptDirectory -PromptId $PromptId }
+    if (-not (Get-Command Get-PluriBotPromptSections).Parameters.ContainsKey('Files')) { return Get-PluriBotPromptSections -PromptDirectory $PromptDirectory -PromptId $PromptId }
 
-    return Get-Dlss5PromptSections -PromptDirectory $PromptDirectory -PromptId $PromptId -Files (Get-Dlss5TestMissionFiles)
+    return Get-PluriBotPromptSections -PromptDirectory $PromptDirectory -PromptId $PromptId -Files (Get-Dlss5TestMissionFiles)
 }
 
 function Get-Dlss5TestSectionPath {
@@ -562,7 +562,7 @@ try {
     $script:Library = New-Dlss5CandidateLibrary -Path $UpdaterPath
     . $script:Library.Path -SelfPath $script:Library.SelfPath
     # Normal launcher mode initializes this before any agent launch; strict mode rejects reading it unset.
-    $script:Dlss5Channel = $null
+    $script:PluriBotChannel = $null
 
     Invoke-Dlss5Case 'user-facing text uses the DLSS 5 ADDER product name' {
         $text = [IO.File]::ReadAllText($UpdaterPath, [Text.UTF8Encoding]::new($false, $true))
@@ -574,26 +574,26 @@ try {
 
     Invoke-Dlss5Case 'notes canonical round trip' {
         $source = New-Dlss5CanonicalNotes
-        $notes = ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
-        $actual = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
+        $notes = ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $actual = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
         Assert-Dlss5Equal $actual $source 'Canonical notes changed.'
     }
 
     Invoke-Dlss5Case 'notes empty value' {
         $source = "$script:GameBeginMarker`r`n### schema_version: 1`r`n### status: `r`n$script:GameEndMarker`r`n"
-        $notes = ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $notes = ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5Equal $notes['status'] '' 'Empty value did not round trip.'
     }
 
     Invoke-Dlss5Case 'notes colon in value' {
         $source = "$script:GameBeginMarker`r`n### status: source:detail`r`n$script:GameEndMarker`r`n"
-        $notes = ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $notes = ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5Equal $notes['status'] 'source:detail' 'Colon was not retained.'
     }
 
     Invoke-Dlss5Case 'notes unknown key order' {
         $notes = [ordered]@{ 'future-z' = 'z'; schema_version = '1'; 'future-a' = 'a'; status = 'ready' }
-        $actual = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
+        $actual = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
         $expected = "$script:GameBeginMarker`r`n### schema_version: 1`r`n### status: ready`r`n### future-z: z`r`n### future-a: a`r`n$script:GameEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Unknown keys changed relative order.'
     }
@@ -607,7 +607,7 @@ try {
             'target_display.desk.alias' = 'Desk'
             game_quirks = 'quirks'
         }
-        $actual = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        $actual = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
         $expected = "$script:GameBeginMarker`r`n### game_quirks: quirks`r`n### target_display.tv.role: secondary`r`n### target_display.desk.alias: Desk`r`n### recommended_game_settings: settings`r`n### last_result: done`r`n### future-key: future`r`n$script:GameEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Game dynamic records were not serialized at their canonical position.'
     }
@@ -624,52 +624,52 @@ try {
             schema_version = '1'
         }
         # From v53 the machine notes order holds no hardware, display or migration.v17 keys; those still present keep their relative order.
-        $actual = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
+        $actual = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
         $expected = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: 17`r`n### bootstrap_checksum.17: $('a' * 64)`r`n### future-key: future`r`n### migration.v17.state: snapshot-ready`r`n### display.tv.alias: TV`r`n### display_topology_evidence: verified`r`n### display.desk.alias: Desk`r`n$MachineNotesEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Machine dynamic records were not serialized at their canonical positions.'
         # The display records keep their canonical position in the engine file, after the trust records and the hardware facts.
         $engine = [ordered]@{ 'display.tv.alias' = 'TV'; 'bootstrap_engine_checksum.17' = ('b' * 64); display_topology_evidence = 'verified'; 'bootstrap_checksum.17' = ('a' * 64); schema_version = '1'; 'future-key' = 'future' }
-        $actual = ConvertTo-Dlss5NotesDocument -Notes $engine -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
+        $actual = ConvertTo-PluriBotNotesDocument -Notes $engine -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
         $expected = "$EngineBeginMarker`r`n### schema_version: 1`r`n### bootstrap_checksum.17: $('a' * 64)`r`n### bootstrap_engine_checksum.17: $('b' * 64)`r`n### display_topology_evidence: verified`r`n### display.tv.alias: TV`r`n### future-key: future`r`n$EngineEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Engine file dynamic records were not serialized at their canonical positions.'
     }
 
     Invoke-Dlss5Case 'notes duplicate key rejected' {
         $source = "$script:GameBeginMarker`r`n### status: first`r`n### status: second`r`n$script:GameEndMarker`r`n"
-        Assert-Dlss5Throws { ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Duplicate key accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Duplicate key accepted.'
     }
 
     Invoke-Dlss5Case 'notes malformed marker rejected' {
         $source = "$script:GameBeginMarker`r`n### status: ready`r`n"
-        Assert-Dlss5Throws { ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Missing end marker accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Missing end marker accepted.'
     }
 
     Invoke-Dlss5Case 'notes reversed markers rejected' {
         $source = "$script:GameEndMarker`r`n### status: ready`r`n$script:GameBeginMarker`r`n"
-        Assert-Dlss5Throws { ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Reversed markers accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Reversed markers accepted.'
     }
 
     Invoke-Dlss5Case 'notes illegal body line rejected' {
         $source = "$script:GameBeginMarker`r`nnot a record`r`n$script:GameEndMarker`r`n"
-        Assert-Dlss5Throws { ConvertFrom-Dlss5NotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Illegal body line accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotNotesDocument -Text $source -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Illegal body line accepted.'
     }
 
     Invoke-Dlss5Case 'notes multiline value rejected' {
         $notes = [ordered]@{ status = "first`r`nsecond" }
-        Assert-Dlss5Throws { ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder } ([IO.InvalidDataException]) 'Multiline value accepted.'
+        Assert-Dlss5Throws { ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder } ([IO.InvalidDataException]) 'Multiline value accepted.'
     }
 
     Invoke-Dlss5Case 'notes invalid utf8 rejected' {
         $path = Join-Path $script:ScratchRoot 'invalid-utf8.md'
         [IO.File]::WriteAllBytes($path, [byte[]](0xC3, 0x28))
-        Assert-Dlss5Throws { Read-Dlss5NotesFile -Path $path -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Invalid UTF-8 accepted.'
+        Assert-Dlss5Throws { Read-PluriBotNotesFile -Path $path -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker } ([IO.InvalidDataException]) 'Invalid UTF-8 accepted.'
     }
 
     Invoke-Dlss5Case 'atomic notes readback' {
         $path = Join-Path $script:ScratchRoot 'atomic.md'
         $notes = [ordered]@{ schema_version = '1'; status = 'ready' }
-        Write-Dlss5NotesFileAtomically -Path $path -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
-        $actual = Read-Dlss5NotesFile -Path $path -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        Write-PluriBotNotesFileAtomically -Path $path -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
+        $actual = Read-PluriBotNotesFile -Path $path -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5Equal $actual['status'] 'ready' 'Atomic readback changed value.'
     }
 
@@ -682,7 +682,7 @@ try {
         try {
             $notes = [ordered]@{ status = 'replacement' }
             try {
-                Write-Dlss5NotesFileAtomically -Path $path -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
+                Write-PluriBotNotesFileAtomically -Path $path -Notes $notes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $script:KnownOrder
             }
             catch {
                 $caught = $_.Exception
@@ -703,10 +703,10 @@ try {
         $original = [Text.UTF8Encoding]::new($false).GetBytes("original`r`n")
         $replacement = [Text.UTF8Encoding]::new($false).GetBytes("replacement`r`n")
         [IO.File]::WriteAllBytes($destination, $original)
-        $realRead = ${function:Read-Dlss5GuardedBytes}
+        $realRead = ${function:Read-PluriBotGuardedBytes}
         $postReplaceTarget = $destination
-        # Command lookup is dynamic, so this shadow is what Invoke-Dlss5AtomicReplacement calls; only its limited post-replace readback is corrupted.
-        function Read-Dlss5GuardedBytes {
+        # Command lookup is dynamic, so this shadow is what Invoke-PluriBotAtomicReplacement calls; only its limited post-replace readback is corrupted.
+        function Read-PluriBotGuardedBytes {
             param([string]$Path, [long]$Limit, [switch]$GamePath, [switch]$AllowAtomicReplacement)
 
             if ($PSBoundParameters.ContainsKey('Limit') -and [string]::Equals([IO.Path]::GetFullPath($Path), $postReplaceTarget, [StringComparison]::OrdinalIgnoreCase)) { return ,[byte[]](0x21) }
@@ -715,24 +715,24 @@ try {
         }
         $caught = $null
         try {
-            Invoke-Dlss5AtomicReplacement -Path $destination -Bytes $replacement
+            Invoke-PluriBotAtomicReplacement -Path $destination -Bytes $replacement
         }
         catch {
             $caught = $_.Exception
         }
         Assert-Dlss5True ($caught -is [IO.IOException]) 'Post-replace verification did not throw IOException.'
         Assert-Dlss5Equal $caught.InnerException.Message 'Replacement readback mismatch.' 'Failure did not come from the post-replace readback.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($destination)) -Right $original) 'Original bytes were not restored.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($destination)) -Right $original) 'Original bytes were not restored.'
         $reportedCandidate = [string]$caught.Data['CandidatePath']
         Assert-Dlss5True (Test-Path -LiteralPath $reportedCandidate -PathType Leaf) 'Failed new bytes were not retained.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($reportedCandidate)) -Right $replacement) 'Retained failed candidate bytes changed.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($reportedCandidate)) -Right $replacement) 'Retained failed candidate bytes changed.'
     }
 
     Invoke-Dlss5Case 'git no repository' {
         $root = Join-Path ([IO.Path]::GetTempPath()) ('dlss5-no-git-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $root | Out-Null
         try {
-            $result = Get-Dlss5GitProtection -GameDirectory $root -UpdaterPath (Join-Path $root 'DLSS5-ADDER.cmd') -GameNotesPath (Join-Path $root 'DLSS5-ADDER.md') -BackupPath (Join-Path $root 'DLSS5-ADDER.cmd.bkp')
+            $result = Get-PluriBotGitProtection -GameDirectory $root -UpdaterPath (Join-Path $root 'DLSS5-ADDER.cmd') -GameNotesPath (Join-Path $root 'DLSS5-ADDER.md') -BackupPath (Join-Path $root 'DLSS5-ADDER.cmd.bkp')
             Assert-Dlss5Equal $result.IsRepository $false 'No-repository state was misclassified.'
             Assert-Dlss5Equal $result.ShouldAbort $false 'No-repository state aborted.'
         }
@@ -744,7 +744,7 @@ try {
     Invoke-Dlss5Case 'git dirt outside game ignored' {
         $fixture = New-Dlss5GitFixture 'outside-dirty'
         [IO.File]::AppendAllText((Join-Path $fixture.Root 'outside.txt'), "dirty`r`n")
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $false 'Dirt outside game directory blocked startup.'
     }
 
@@ -753,7 +753,7 @@ try {
         foreach ($path in @($fixture.Updater, $fixture.Notes, $fixture.Backup)) {
             [IO.File]::WriteAllText($path, "untracked`r`n")
         }
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $false 'Allowed untracked special files blocked startup.'
         Assert-Dlss5Equal $result.IsUpdaterTracked $false 'Untracked updater reported tracked.'
     }
@@ -763,14 +763,14 @@ try {
         foreach ($path in @($fixture.Updater, $fixture.Notes, $fixture.Backup)) {
             [IO.File]::WriteAllText($path, "untracked`r`n")
         }
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $false 'Quoted allowed untracked paths blocked startup.'
     }
 
     Invoke-Dlss5Case 'git tracked updater modification blocked' {
         $fixture = New-Dlss5TrackedUpdaterFixture 'updater-modified'
         $result = Invoke-Dlss5WithLocalAppData -Path (Join-Path $fixture.Root 'LocalAppData') -Action {
-            Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+            Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         }
         Assert-Dlss5Equal $result.ShouldAbort $true 'Untrusted tracked updater modification was allowed.'
     }
@@ -778,13 +778,13 @@ try {
     Invoke-Dlss5Case 'git tracked updater trusted self-update allowed' {
         $fixture = New-Dlss5TrackedUpdaterFixture 'updater-trusted'
         $localAppData = Join-Path $fixture.Root 'LocalAppData'
-        $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
         $machinePath = Join-Path $localAppData 'DLSS5-ADDER/DLSS5_MACHINE_NOTES.md'
         New-Item -ItemType Directory -Force (Split-Path -Parent $machinePath) | Out-Null
         $trusted = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)$MachineNotesEndMarker`r`n"
         [IO.File]::WriteAllText($machinePath, $trusted, [Text.UTF8Encoding]::new($false))
         $result = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
-            Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+            Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         }
         Assert-Dlss5Equal $result.ShouldAbort $false 'Trusted unstaged updater modification was blocked.'
         Assert-Dlss5True ($result.IsRepository -and $result.IsUpdaterTracked) 'Trusted self-update fixture was not a tracked updater in a repository.'
@@ -793,13 +793,13 @@ try {
 
     Invoke-Dlss5Case 'updater gate backs up only an untracked updater' {
         function Get-GateFor([string]$Path) {
-            $local = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Path))
+            $local = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Path))
             $local | Add-Member -NotePropertyName Path -NotePropertyValue $Path
             $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
             $notes['bootstrap_highest_version_seen'] = [string]$local.Version
             $notes["bootstrap_checksum.$($local.Version)"] = $local.Sha256
 
-            return Get-Dlss5UpdaterGitGate -Local $local -Trust (Get-Dlss5TrustMap $notes)
+            return Get-PluriBotUpdaterGitGate -Local $local -Trust (Get-PluriBotTrustMap $notes)
         }
 
         $modified = New-Dlss5TrackedUpdaterFixture 'gate-trusted-modified'
@@ -834,7 +834,7 @@ try {
         [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.md')
         [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track notes')
         [IO.File]::AppendAllText($fixture.Notes, "dirty`r`n")
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Tracked notes modification was allowed.'
     }
 
@@ -844,21 +844,21 @@ try {
         [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd.bkp')
         [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track backup')
         [IO.File]::AppendAllText($fixture.Backup, "dirty`r`n")
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Tracked backup modification was allowed.'
     }
 
     Invoke-Dlss5Case 'git unrelated tracked modification blocked' {
         $fixture = New-Dlss5GitFixture 'other-modified'
         [IO.File]::AppendAllText((Join-Path $fixture.Game 'base.txt'), "dirty`r`n")
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Unrelated tracked modification was allowed.'
     }
 
     Invoke-Dlss5Case 'git unrelated untracked file blocked' {
         $fixture = New-Dlss5GitFixture 'other-untracked'
         [IO.File]::WriteAllText((Join-Path $fixture.Game 'other.tmp'), "dirty`r`n")
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Unrelated untracked file was allowed.'
     }
 
@@ -866,14 +866,14 @@ try {
         $fixture = New-Dlss5GitFixture 'staged-change'
         [IO.File]::AppendAllText((Join-Path $fixture.Game 'base.txt'), "staged`r`n")
         [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/base.txt')
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Staged game change was allowed.'
     }
 
     Invoke-Dlss5Case 'git deleted game file blocked' {
         $fixture = New-Dlss5GitFixture 'deleted-change'
         Remove-Item -LiteralPath (Join-Path $fixture.Game 'base.txt') -Force
-        $result = Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
+        $result = Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
         Assert-Dlss5Equal $result.ShouldAbort $true 'Deleted tracked file was allowed.'
     }
 
@@ -881,7 +881,7 @@ try {
         $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         [void]$allowed.Add('Game/DLSS5-ADDER.cmd')
         $porcelain = "UU Game/base.txt`0?? Game/DLSS5-ADDER.cmd`0"
-        $blocking = @(Get-Dlss5GitBlockingEntriesFromPorcelainZ -Porcelain $porcelain -AllowedUntrackedPaths $allowed)
+        $blocking = @(Get-PluriBotGitBlockingEntriesFromPorcelainZ -Porcelain $porcelain -AllowedUntrackedPaths $allowed)
         Assert-Dlss5Equal $blocking.Count 1 'Conflict classifier did not return one blocker.'
         Assert-Dlss5Equal $blocking[0] 'UU Game/base.txt' 'Conflict classifier returned wrong blocker.'
     }
@@ -892,7 +892,7 @@ try {
             [IO.File]::WriteAllText($path, "untracked`r`n")
         }
         [IO.File]::WriteAllText((Join-Path $fixture.Game '2026-08-15'), "stray`r`n")
-        $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater
+        $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater
         Assert-Dlss5Equal $report.state 'ok' 'Session changes did not report ok.'
         Assert-Dlss5Equal @($report.entries).Count 1 'Session changes did not report exactly the stray file.'
         Assert-Dlss5Equal @($report.entries)[0] '?? Game/2026-08-15' 'Session changes reported the wrong stray entry.'
@@ -901,7 +901,7 @@ try {
     Invoke-Dlss5Case 'session changes report tracked installation change' {
         $fixture = New-Dlss5GitFixture 'session-tracked'
         [IO.File]::AppendAllText((Join-Path $fixture.Game 'base.txt'), "installed`r`n")
-        $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater
+        $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater
         Assert-Dlss5Equal @($report.entries).Count 1 'Session changes did not report exactly the tracked change.'
         Assert-Dlss5Equal @($report.entries)[0] ' M Game/base.txt' 'Session changes reported the wrong tracked entry.'
     }
@@ -915,7 +915,7 @@ try {
         foreach ($path in @($fixture.Updater, $fixture.Backup)) {
             [IO.File]::WriteAllText($path, "untracked`r`n")
         }
-        $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater
+        $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater
         Assert-Dlss5Equal $report.state 'ok' 'Clean session changes did not report ok.'
         Assert-Dlss5Equal @($report.entries).Count 0 'Expected session notes or updater exceptions were reported.'
     }
@@ -923,7 +923,7 @@ try {
     Invoke-Dlss5Case 'session changes outside git unavailable' {
         $game = Join-Path $script:ScratchRoot 'session-no-git'
         New-Item -ItemType Directory -Force $game | Out-Null
-        $report = Get-Dlss5SessionChanges -UpdaterPath (Join-Path $game 'DLSS5-ADDER.cmd')
+        $report = Get-PluriBotSessionChanges -UpdaterPath (Join-Path $game 'DLSS5-ADDER.cmd')
         Assert-Dlss5Equal $report.state 'unavailable' 'Non-Git session changes did not report unavailable.'
         Assert-Dlss5Equal $report.reason 'not-a-git-repository' 'Non-Git session changes reported the wrong reason.'
         Assert-Dlss5Equal @($report.entries).Count 0 'Non-Git session changes reported entries.'
@@ -936,7 +936,7 @@ try {
         $priorOut = [Console]::Out
         try {
             [Console]::SetOut($writer)
-            $code = Invoke-Dlss5SessionChangesReport -UpdaterPath $fixture.Updater
+            $code = Invoke-PluriBotSessionChangesReport -UpdaterPath $fixture.Updater
         }
         finally {
             [Console]::SetOut($priorOut)
@@ -949,11 +949,11 @@ try {
         $fixture = New-Dlss5GitFixture 'session-resolve'
         Push-Location -LiteralPath $fixture.Game
         try {
-            Assert-Dlss5Equal (Resolve-Dlss5GameLocalUpdaterArgument $fixture.Updater) ([IO.Path]::GetFullPath($fixture.Updater)) 'Current-directory updater path was rejected.'
-            Assert-Dlss5Equal (Resolve-Dlss5GameLocalUpdaterArgument $fixture.Updater.ToUpperInvariant()) ([IO.Path]::GetFullPath($fixture.Updater.ToUpperInvariant())) 'Case-variant updater path was rejected.'
-            Assert-Dlss5True ($null -eq (Resolve-Dlss5GameLocalUpdaterArgument 'DLSS5-ADDER.cmd')) 'Relative updater path was accepted.'
-            Assert-Dlss5True ($null -eq (Resolve-Dlss5GameLocalUpdaterArgument (Join-Path $fixture.Root 'DLSS5-ADDER.cmd'))) 'Updater outside the current directory was accepted.'
-            Assert-Dlss5True ($null -eq (Resolve-Dlss5GameLocalUpdaterArgument '')) 'Empty updater path was accepted.'
+            Assert-Dlss5Equal (Resolve-PluriBotGameLocalUpdaterArgument $fixture.Updater) ([IO.Path]::GetFullPath($fixture.Updater)) 'Current-directory updater path was rejected.'
+            Assert-Dlss5Equal (Resolve-PluriBotGameLocalUpdaterArgument $fixture.Updater.ToUpperInvariant()) ([IO.Path]::GetFullPath($fixture.Updater.ToUpperInvariant())) 'Case-variant updater path was rejected.'
+            Assert-Dlss5True ($null -eq (Resolve-PluriBotGameLocalUpdaterArgument 'DLSS5-ADDER.cmd')) 'Relative updater path was accepted.'
+            Assert-Dlss5True ($null -eq (Resolve-PluriBotGameLocalUpdaterArgument (Join-Path $fixture.Root 'DLSS5-ADDER.cmd'))) 'Updater outside the current directory was accepted.'
+            Assert-Dlss5True ($null -eq (Resolve-PluriBotGameLocalUpdaterArgument '')) 'Empty updater path was accepted.'
         }
         finally {
             Pop-Location
@@ -964,16 +964,16 @@ try {
         $fixture = New-Dlss5GitFixture 'session-dispatch'
         Push-Location -LiteralPath $fixture.Game
         try {
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 'DLSS5-ADDER.cmd' -Argument2 '' -ExtraArgument '') 2 'Relative updater path was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 (Join-Path $fixture.Root 'DLSS5-ADDER.cmd') -Argument2 '' -ExtraArgument '') 2 'Updater outside the current directory was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 'extra' -ExtraArgument '') 2 'Noncanonical snapshot ID was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument 'extra') 2 'Extra argument was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-adopt-bootstrap' -Argument1 'DLSS5-ADDER.cmd' -Argument2 ('0' * 64) -ExtraArgument '') 2 'Adoption accepted a relative updater path.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 'DLSS5-ADDER.cmd' -Argument2 '' -ExtraArgument '') 2 'Relative updater path was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 (Join-Path $fixture.Root 'DLSS5-ADDER.cmd') -Argument2 '' -ExtraArgument '') 2 'Updater outside the current directory was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 'extra' -ExtraArgument '') 2 'Noncanonical snapshot ID was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument 'extra') 2 'Extra argument was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-adopt-bootstrap' -Argument1 'DLSS5-ADDER.cmd' -Argument2 ('0' * 64) -ExtraArgument '') 2 'Adoption accepted a relative updater path.'
             $writer = [IO.StringWriter]::new()
             $priorOut = [Console]::Out
             try {
                 [Console]::SetOut($writer)
-                $code = Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument ''
+                $code = Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument ''
             }
             finally {
                 [Console]::SetOut($priorOut)
@@ -992,10 +992,10 @@ try {
         [IO.File]::WriteAllText((Join-Path $fixture.Game 'swap/c.txt'), "base`r`n")
         [IO.File]::WriteAllText((Join-Path $fixture.Game 'flip.txt'), "base`r`n")
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
+            $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
             Assert-Dlss5Equal $snapshot.Status 'captured' 'Non-Git session snapshot was not captured.'
-            Assert-Dlss5True (Test-Dlss5CanonicalToken $snapshot.Id) 'Session snapshot ID is not a canonical token.'
-            Assert-Dlss5True (Test-Path -LiteralPath (Get-Dlss5SessionSnapshotPath $snapshot.Id) -PathType Leaf) 'Session snapshot file was not published.'
+            Assert-Dlss5True (Test-PluriBotCanonicalToken $snapshot.Id) 'Session snapshot ID is not a canonical token.'
+            Assert-Dlss5True (Test-Path -LiteralPath (Get-PluriBotSessionSnapshotPath $snapshot.Id) -PathType Leaf) 'Session snapshot file was not published.'
             [IO.File]::AppendAllText((Join-Path $fixture.Game 'a.txt'), "installed`r`n")
             [IO.File]::SetLastWriteTimeUtc((Join-Path $fixture.Game 'sub/b.txt'), [DateTime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
             [IO.File]::WriteAllText((Join-Path $fixture.Game 'new.txt'), "new`r`n")
@@ -1008,7 +1008,7 @@ try {
             Remove-Item -LiteralPath (Join-Path $fixture.Game 'flip.txt') -Force
             New-Item -ItemType Directory -Force (Join-Path $fixture.Game 'flip.txt') | Out-Null
             [IO.File]::WriteAllText((Join-Path $fixture.Game 'flip.txt/inner.txt'), "new`r`n")
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
             Assert-Dlss5Equal $report.state 'ok' 'Snapshot session changes did not report ok.'
             Assert-Dlss5Equal (@($report.entries) -join '|') ' M a.txt| M flip.txt/| D gone.txt| D gonedir/|?? new.txt|?? newdir/| M sub/b.txt| M swap' 'Snapshot session changes reported the wrong entries.'
         }
@@ -1018,9 +1018,9 @@ try {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-exclusions'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
             foreach ($path in @($fixture.Updater, $fixture.Notes)) { [IO.File]::WriteAllText($path, "startup`r`n") }
-            $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
+            $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
             foreach ($path in @($fixture.Updater, $fixture.Notes, $fixture.Backup)) { [IO.File]::WriteAllText($path, "session output`r`n") }
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
             Assert-Dlss5Equal $report.state 'ok' 'Snapshot session changes did not report ok.'
             Assert-Dlss5Equal @($report.entries).Count 0 'Game notes or updater exceptions were reported as session changes.'
         }
@@ -1032,7 +1032,7 @@ try {
         New-Item -ItemType Directory -Force $outside | Out-Null
         [IO.File]::WriteAllText((Join-Path $outside 'inner.txt'), "outside`r`n")
         New-Item -ItemType Junction -Path (Join-Path $fixture.Game 'linked') -Target $outside | Out-Null
-        $listing = Get-Dlss5GameDirectoryListing -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater)
+        $listing = Get-PluriBotGameDirectoryListing -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater)
         Assert-Dlss5Equal $listing['linked'].Kind 'link' 'Junction was not recorded as a link.'
         Assert-Dlss5Equal $listing.ContainsKey('linked/inner.txt') $false 'Snapshot listing followed a junction.'
         Assert-Dlss5Equal $listing['sub'].Kind 'dir' 'Directory was not recorded as a directory.'
@@ -1043,28 +1043,28 @@ try {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-failures'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
             $excluded = @($fixture.Updater, $fixture.Notes, $fixture.Backup)
-            $large = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false -EntryLimit 2
+            $large = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false -EntryLimit 2
             Assert-Dlss5True $large.Status.StartsWith('failed: too-large: ', [StringComparison]::Ordinal) "Over-limit snapshot reported the wrong status: $($large.Status)"
             Assert-Dlss5Equal $large.Id '' 'Over-limit snapshot returned an ID.'
-            $missing = Initialize-Dlss5SessionSnapshot -GameDirectory (Join-Path $fixture.Root 'absent') -ExcludedPaths $excluded -IsRepository $false
+            $missing = Initialize-PluriBotSessionSnapshot -GameDirectory (Join-Path $fixture.Root 'absent') -ExcludedPaths $excluded -IsRepository $false
             Assert-Dlss5True $missing.Status.StartsWith('failed: capture-failed: ', [StringComparison]::Ordinal) "Failed listing reported the wrong status: $($missing.Status)"
             Assert-Dlss5Equal $missing.Id '' 'Failed listing returned an ID.'
-            $git = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $true
+            $git = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $true
             Assert-Dlss5Equal $git.Status 'not-applicable' 'Git game directory took a session snapshot.'
             Assert-Dlss5Equal $git.Id '' 'Git game directory returned a snapshot ID.'
-            Assert-Dlss5Equal @(Get-ChildItem -LiteralPath (Get-Dlss5StorePath 'snapshots') -Force).Count 0 'A failed or skipped snapshot left a file behind.'
-            Remove-Item -LiteralPath (Get-Dlss5StorePath 'snapshots') -Force
-            [IO.File]::WriteAllText((Get-Dlss5StorePath 'snapshots'), 'not a directory')
+            Assert-Dlss5Equal @(Get-ChildItem -LiteralPath (Get-PluriBotStorePath 'snapshots') -Force).Count 0 'A failed or skipped snapshot left a file behind.'
+            Remove-Item -LiteralPath (Get-PluriBotStorePath 'snapshots') -Force
+            [IO.File]::WriteAllText((Get-PluriBotStorePath 'snapshots'), 'not a directory')
             $priorError = [Console]::Error
             try {
                 [Console]::SetError([IO.StringWriter]::new())
-                $gitWithBrokenStore = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $true
+                $gitWithBrokenStore = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $true
             }
             finally {
                 [Console]::SetError($priorError)
             }
             Assert-Dlss5Equal $gitWithBrokenStore.Status 'not-applicable' 'A snapshot store failure changed the Git launch status.'
-            Assert-Dlss5Throws { Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false } ([IO.InvalidDataException]) 'A non-Git snapshot was reported captured without a usable store.'
+            Assert-Dlss5Throws { Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false } ([IO.InvalidDataException]) 'A non-Git snapshot was reported captured without a usable store.'
         }
     }
 
@@ -1074,19 +1074,19 @@ try {
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
             $excluded = @($fixture.Updater, $fixture.Notes, $fixture.Backup)
             $absentId = 'a' * 32
-            Assert-Dlss5Equal (Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $absentId).reason 'snapshot-missing' 'Absent snapshot was not reported as missing.'
-            $foreign = Initialize-Dlss5SessionSnapshot -GameDirectory $other.Game -ExcludedPaths @($other.Updater) -IsRepository $false
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $foreign.Id
+            Assert-Dlss5Equal (Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $absentId).reason 'snapshot-missing' 'Absent snapshot was not reported as missing.'
+            $foreign = Initialize-PluriBotSessionSnapshot -GameDirectory $other.Game -ExcludedPaths @($other.Updater) -IsRepository $false
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $foreign.Id
             Assert-Dlss5Equal $report.state 'unavailable' 'Foreign snapshot was compared.'
             Assert-Dlss5Equal $report.reason 'snapshot-invalid' 'Foreign snapshot was not reported as invalid.'
-            $own = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false
-            [IO.File]::WriteAllText((Get-Dlss5SessionSnapshotPath $own.Id), "{broken`r`n")
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $own.Id
+            $own = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths $excluded -IsRepository $false
+            [IO.File]::WriteAllText((Get-PluriBotSessionSnapshotPath $own.Id), "{broken`r`n")
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $own.Id
             Assert-Dlss5Equal $report.reason 'snapshot-invalid' 'Malformed snapshot was not reported as invalid.'
             Assert-Dlss5Equal @($report.entries).Count 0 'Invalid snapshot reported entries.'
             $directoryId = 'e' * 32
-            New-Item -ItemType Directory -Force (Get-Dlss5SessionSnapshotPath $directoryId) | Out-Null
-            Assert-Dlss5Equal (Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $directoryId).reason 'snapshot-invalid' 'A directory at the snapshot path was not reported as invalid.'
+            New-Item -ItemType Directory -Force (Get-PluriBotSessionSnapshotPath $directoryId) | Out-Null
+            Assert-Dlss5Equal (Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $directoryId).reason 'snapshot-invalid' 'A directory at the snapshot path was not reported as invalid.'
         }
     }
 
@@ -1094,7 +1094,7 @@ try {
         $id = 'b' * 32
         $prefix = '{"schema_version":1,"snapshot_id":"' + $id + '","game_directory":"C:\\Games\\Fixture","created_at":"2026-10-01T00:00:00.0000000Z","entries":['
         $valid = '{"path":"a.txt","kind":"file","length":1,"last_write_ticks":2}'
-        $parsed = ConvertFrom-Dlss5SessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $valid + ']}')) -SnapshotId $id
+        $parsed = ConvertFrom-PluriBotSessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $valid + ']}')) -SnapshotId $id
         Assert-Dlss5Equal $parsed.Entries['a.txt'].Ticks 2L 'Valid snapshot entry did not parse.'
         foreach ($entries in @(
             '{"path":"../a.txt","kind":"file","length":1,"last_write_ticks":2}',
@@ -1112,38 +1112,38 @@ try {
             ($valid + ',' + $valid),
             ('{"path":"b.txt","kind":"file","length":1,"last_write_ticks":2},' + $valid)
         )) {
-            Assert-Dlss5Throws { ConvertFrom-Dlss5SessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $entries + ']}')) -SnapshotId $id } ([FormatException]) "Malformed snapshot entries were accepted: $entries"
+            Assert-Dlss5Throws { ConvertFrom-PluriBotSessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $entries + ']}')) -SnapshotId $id } ([FormatException]) "Malformed snapshot entries were accepted: $entries"
         }
-        Assert-Dlss5Throws { ConvertFrom-Dlss5SessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $valid + ']}')) -SnapshotId ('c' * 32) } ([FormatException]) 'Snapshot with another ID was accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotSessionSnapshotBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($prefix + $valid + ']}')) -SnapshotId ('c' * 32) } ([FormatException]) 'Snapshot with another ID was accepted.'
     }
 
     Invoke-Dlss5Case 'session snapshot recovery removes only stale and abandoned snapshots' {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-recovery'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $root = Get-Dlss5StorePath 'snapshots'
+            $root = Get-PluriBotStorePath 'snapshots'
             New-Item -ItemType Directory -Force $root | Out-Null
             $entries = [Collections.Generic.SortedDictionary[string,object]]::new([StringComparer]::Ordinal)
             $staleId = '1' * 32
             $freshId = '2' * 32
-            $stamp = [DateTimeOffset]::UtcNow.AddHours(-25).ToString($script:Dlss5TimestampFormat, [Globalization.CultureInfo]::InvariantCulture)
-            [IO.File]::WriteAllBytes((Get-Dlss5SessionSnapshotPath $staleId), (ConvertTo-Dlss5SessionSnapshotBytes -SnapshotId $staleId -GameDirectory $fixture.Game -CreatedAt $stamp -Entries $entries))
-            [IO.File]::WriteAllBytes((Get-Dlss5SessionSnapshotPath $freshId), (ConvertTo-Dlss5SessionSnapshotBytes -SnapshotId $freshId -GameDirectory $fixture.Game -CreatedAt (Get-Dlss5UtcStamp) -Entries $entries))
-            [IO.File]::WriteAllText((Get-Dlss5SessionSnapshotPath ('3' * 32) -Creating), '{partial')
-            [IO.File]::WriteAllText((Get-Dlss5SessionSnapshotPath ('4' * 32)), '{broken')
+            $stamp = [DateTimeOffset]::UtcNow.AddHours(-25).ToString($script:PluriBotTimestampFormat, [Globalization.CultureInfo]::InvariantCulture)
+            [IO.File]::WriteAllBytes((Get-PluriBotSessionSnapshotPath $staleId), (ConvertTo-PluriBotSessionSnapshotBytes -SnapshotId $staleId -GameDirectory $fixture.Game -CreatedAt $stamp -Entries $entries))
+            [IO.File]::WriteAllBytes((Get-PluriBotSessionSnapshotPath $freshId), (ConvertTo-PluriBotSessionSnapshotBytes -SnapshotId $freshId -GameDirectory $fixture.Game -CreatedAt (Get-PluriBotUtcStamp) -Entries $entries))
+            [IO.File]::WriteAllText((Get-PluriBotSessionSnapshotPath ('3' * 32) -Creating), '{partial')
+            [IO.File]::WriteAllText((Get-PluriBotSessionSnapshotPath ('4' * 32)), '{broken')
             # Staleness is decided from the header alone, so a stale snapshot with unparsed bad entries is still removed.
             $headerOnlyId = '5' * 32
-            [IO.File]::WriteAllText((Get-Dlss5SessionSnapshotPath $headerOnlyId), ('{"schema_version":1,"snapshot_id":"' + $headerOnlyId + '","game_directory":"C:\\Games\\Fixture","created_at":"' + $stamp + '","entries":[1]}'))
+            [IO.File]::WriteAllText((Get-PluriBotSessionSnapshotPath $headerOnlyId), ('{"schema_version":1,"snapshot_id":"' + $headerOnlyId + '","game_directory":"C:\\Games\\Fixture","created_at":"' + $stamp + '","entries":[1]}'))
             [IO.File]::WriteAllText((Join-Path $root 'other.txt'), 'user file')
-            Assert-Dlss5Throws { Invoke-Dlss5SessionSnapshotRecovery } ([InvalidOperationException]) 'Snapshot recovery ran without the bootstrap lock.'
-            $lock = Enter-Dlss5BootstrapLock
+            Assert-Dlss5Throws { Invoke-PluriBotSessionSnapshotRecovery } ([InvalidOperationException]) 'Snapshot recovery ran without the bootstrap lock.'
+            $lock = Enter-PluriBotBootstrapLock
             $priorError = [Console]::Error
             try {
                 [Console]::SetError([IO.StringWriter]::new())
-                Invoke-Dlss5SessionSnapshotRecovery
+                Invoke-PluriBotSessionSnapshotRecovery
             }
             finally {
                 [Console]::SetError($priorError)
-                Exit-Dlss5BootstrapLock $lock
+                Exit-PluriBotBootstrapLock $lock
             }
             $names = @(Get-ChildItem -LiteralPath $root -Force | ForEach-Object Name | Sort-Object -CaseSensitive)
             Assert-Dlss5Equal ($names -join '|') ((@(($freshId + '.json'), (('4' * 32) + '.json'), 'other.txt') | Sort-Object -CaseSensitive) -join '|') 'Snapshot recovery removed the wrong entries.'
@@ -1153,31 +1153,31 @@ try {
     Invoke-Dlss5Case 'session snapshot removal deletes only its own snapshot' {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-removal'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater) -IsRepository $false
-            Remove-Dlss5SessionSnapshot -SnapshotId $snapshot.Id
-            Assert-Dlss5Equal (Test-Path -LiteralPath (Get-Dlss5SessionSnapshotPath $snapshot.Id)) $false 'Session snapshot was not removed.'
-            Remove-Dlss5SessionSnapshot -SnapshotId $snapshot.Id
-            $other = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater) -IsRepository $false
+            $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater) -IsRepository $false
+            Remove-PluriBotSessionSnapshot -SnapshotId $snapshot.Id
+            Assert-Dlss5Equal (Test-Path -LiteralPath (Get-PluriBotSessionSnapshotPath $snapshot.Id)) $false 'Session snapshot was not removed.'
+            Remove-PluriBotSessionSnapshot -SnapshotId $snapshot.Id
+            $other = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater) -IsRepository $false
             $swapped = 'd' * 32
-            [IO.File]::Move((Get-Dlss5SessionSnapshotPath $other.Id), (Get-Dlss5SessionSnapshotPath $swapped))
-            Assert-Dlss5Throws { Remove-Dlss5SessionSnapshot -SnapshotId $swapped } ([FormatException]) 'A snapshot carrying another ID was removed.'
-            Assert-Dlss5True (Test-Path -LiteralPath (Get-Dlss5SessionSnapshotPath $swapped) -PathType Leaf) 'A snapshot carrying another ID was not retained.'
+            [IO.File]::Move((Get-PluriBotSessionSnapshotPath $other.Id), (Get-PluriBotSessionSnapshotPath $swapped))
+            Assert-Dlss5Throws { Remove-PluriBotSessionSnapshot -SnapshotId $swapped } ([FormatException]) 'A snapshot carrying another ID was removed.'
+            Assert-Dlss5True (Test-Path -LiteralPath (Get-PluriBotSessionSnapshotPath $swapped) -PathType Leaf) 'A snapshot carrying another ID was not retained.'
         }
     }
 
     Invoke-Dlss5Case 'internal session changes accepts only a canonical snapshot id' {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-dispatch'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
+            $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
             [IO.File]::WriteAllText((Join-Path $fixture.Game 'stray.txt'), "stray`r`n")
             Push-Location -LiteralPath $fixture.Game
             try {
-                Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 $snapshot.Id.ToUpperInvariant() -ExtraArgument '') 2 'Noncanonical snapshot ID was accepted.'
+                Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 $snapshot.Id.ToUpperInvariant() -ExtraArgument '') 2 'Noncanonical snapshot ID was accepted.'
                 $writer = [IO.StringWriter]::new()
                 $priorOut = [Console]::Out
                 try {
                     [Console]::SetOut($writer)
-                    $code = Invoke-Dlss5InternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 $snapshot.Id -ExtraArgument ''
+                    $code = Invoke-PluriBotInternalDispatch -Mode '--internal-session-changes' -Argument1 $fixture.Updater -Argument2 $snapshot.Id -ExtraArgument ''
                 }
                 finally {
                     [Console]::SetOut($priorOut)
@@ -1190,17 +1190,17 @@ try {
             }
             $git = New-Dlss5GitFixture 'snapshot-dispatch-git'
             [IO.File]::WriteAllText((Join-Path $git.Game 'stray.txt'), "stray`r`n")
-            Assert-Dlss5Equal (@((Get-Dlss5SessionChanges -UpdaterPath $git.Updater).entries) -join '|') '?? Game/stray.txt' 'A Git game directory without a snapshot ID did not report Git status.'
+            Assert-Dlss5Equal (@((Get-PluriBotSessionChanges -UpdaterPath $git.Updater).entries) -join '|') '?? Game/stray.txt' 'A Git game directory without a snapshot ID did not report Git status.'
         }
     }
 
     Invoke-Dlss5Case 'a snapshot id selects the snapshot comparison in a git directory' {
         $fixture = New-Dlss5SnapshotFixture 'snapshot-id-in-git'
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
+            $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
             $git = New-Dlss5GitFixture 'snapshot-id-in-git-repository'
             [IO.File]::WriteAllText((Join-Path $git.Game 'stray.txt'), "stray`r`n")
-            $gitReport = Get-Dlss5SessionChanges -UpdaterPath $git.Updater -SnapshotId $snapshot.Id
+            $gitReport = Get-PluriBotSessionChanges -UpdaterPath $git.Updater -SnapshotId $snapshot.Id
             Assert-Dlss5Equal $gitReport.reason 'snapshot-invalid' 'A snapshot ID in a Git game directory did not select the snapshot comparison.'
         }
     }
@@ -1209,12 +1209,12 @@ try {
         $fixture = New-Dlss5GitFixture 'hardware-dispatch'
         Push-Location -LiteralPath $fixture.Game
         try {
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 'DLSS5-ADDER.cmd' -Argument2 '' -ExtraArgument '') 2 'Relative updater path was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 '' -Argument2 '' -ExtraArgument '') 2 'Missing updater path was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 (Join-Path $fixture.Root 'DLSS5-ADDER.cmd') -Argument2 '' -ExtraArgument '') 2 'Updater outside the current directory was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 'extra' -ExtraArgument '') 2 'Second argument was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument 'extra') 2 'Extra argument was accepted.'
-            Assert-Dlss5Equal (Invoke-Dlss5InternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument '') 2 'A game-local updater other than the running bootstrap was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 'DLSS5-ADDER.cmd' -Argument2 '' -ExtraArgument '') 2 'Relative updater path was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 '' -Argument2 '' -ExtraArgument '') 2 'Missing updater path was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 (Join-Path $fixture.Root 'DLSS5-ADDER.cmd') -Argument2 '' -ExtraArgument '') 2 'Updater outside the current directory was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 'extra' -ExtraArgument '') 2 'Second argument was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument 'extra') 2 'Extra argument was accepted.'
+            Assert-Dlss5Equal (Invoke-PluriBotInternalDispatch -Mode '--internal-hardware-probe' -Argument1 $fixture.Updater -Argument2 '' -ExtraArgument '') 2 'A game-local updater other than the running bootstrap was accepted.'
         }
         finally {
             Pop-Location
@@ -1237,7 +1237,7 @@ try {
         foreach ($special in $specials) { [void]$allowed.Add($special) }
         foreach ($special in $specials) {
             foreach ($record in @("M  $special`0", " M $special`0", "D  $special`0", " D $special`0", "T  $special`0", "UU $special`0", "R  Game/renamed.file`0$special`0")) {
-                $blocking = @(Get-Dlss5GitBlockingEntriesFromPorcelainZ -Porcelain $record -AllowedUntrackedPaths $allowed)
+                $blocking = @(Get-PluriBotGitBlockingEntriesFromPorcelainZ -Porcelain $record -AllowedUntrackedPaths $allowed)
                 Assert-Dlss5Equal $blocking.Count 1 "Dirty special status was allowed: $($record.Replace([string][char]0, '|'))"
             }
         }
@@ -1246,7 +1246,7 @@ try {
     Invoke-Dlss5Case 'git unavailable with metadata throws' {
         $fixture = New-Dlss5GitFixture 'git-unavailable'
         Invoke-Dlss5WithoutGit {
-            Assert-Dlss5Throws { Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'Missing Git with metadata was accepted.'
+            Assert-Dlss5Throws { Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'Missing Git with metadata was accepted.'
         }
     }
 
@@ -1256,10 +1256,10 @@ try {
         $metadata = Join-Path $fixture.Root '.git'
         New-Item -ItemType Directory -Force $metadata | Out-Null
         $repository = New-Dlss5GitFixture 'diagnosis-condition-repository'
-        Assert-Dlss5Equal (Get-Dlss5DiagnosisCondition -GameDirectory $repository.Game) $null 'A repository a working git command can inspect admitted a diagnosis condition.'
+        Assert-Dlss5Equal (Get-PluriBotDiagnosisCondition -GameDirectory $repository.Game) $null 'A repository a working git command can inspect admitted a diagnosis condition.'
         Invoke-Dlss5WithoutGit {
-            Assert-Dlss5Equal (Get-Dlss5DiagnosisCondition -GameDirectory $plain.Game) $null 'A directory without Git metadata admitted a diagnosis condition.'
-            $condition = Get-Dlss5DiagnosisCondition -GameDirectory $fixture.Game
+            Assert-Dlss5Equal (Get-PluriBotDiagnosisCondition -GameDirectory $plain.Game) $null 'A directory without Git metadata admitted a diagnosis condition.'
+            $condition = Get-PluriBotDiagnosisCondition -GameDirectory $fixture.Game
             Assert-Dlss5Equal $condition.Reason 'git-unavailable' 'Missing Git under Git metadata did not report git-unavailable.'
             Assert-Dlss5True $condition.Evidence.Contains($metadata, [StringComparison]::Ordinal) "Diagnosis evidence did not name the Git metadata path: $($condition.Evidence)"
         }
@@ -1270,18 +1270,18 @@ try {
         New-Item -ItemType Directory -Force (Join-Path $fixture.Root '.git') | Out-Null
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
             $snapshotId = Invoke-Dlss5WithoutGit {
-                $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater
+                $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater
                 Assert-Dlss5Equal $report.state 'unavailable' 'Session changes without Git or a snapshot ID reported a state.'
                 Assert-Dlss5Equal $report.reason 'git-unavailable' 'Session changes without Git or a snapshot ID reported the wrong reason.'
-                $snapshot = Initialize-Dlss5SessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
+                $snapshot = Initialize-PluriBotSessionSnapshot -GameDirectory $fixture.Game -ExcludedPaths @($fixture.Updater, $fixture.Notes, $fixture.Backup) -IsRepository $false
                 [IO.File]::WriteAllText((Join-Path $fixture.Game 'stray.txt'), "stray`r`n")
-                $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
+                $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshot.Id
                 Assert-Dlss5Equal $report.state 'ok' 'Session changes without Git did not compare with the snapshot.'
                 Assert-Dlss5Equal (@($report.entries) -join '|') '?? stray.txt' 'Session changes without Git reported the wrong entries.'
                 $snapshot.Id
             }
             # Git returning mid-session must not switch the report to Git status, which has no clean baseline here.
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshotId
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater -SnapshotId $snapshotId
             Assert-Dlss5Equal (@($report.entries) -join '|') '?? stray.txt' 'Session changes left the snapshot comparison once Git was available.'
         }
     }
@@ -1291,7 +1291,7 @@ try {
         $metadata = Join-Path $fixture.Root '.git'
         # An empty .git directory is Git metadata that git itself does not recognize as a repository.
         New-Item -ItemType Directory -Force $metadata | Out-Null
-        $condition = Get-Dlss5DiagnosisCondition -GameDirectory $fixture.Game
+        $condition = Get-PluriBotDiagnosisCondition -GameDirectory $fixture.Game
         Assert-Dlss5True ($null -ne $condition) 'Git metadata that git cannot inspect admitted no diagnosis condition.'
         Assert-Dlss5Equal $condition.Reason 'git-inspection-failed' 'Failed repository inspection did not report git-inspection-failed.'
         Assert-Dlss5True $condition.Evidence.Contains($metadata, [StringComparison]::Ordinal) "Inspection diagnosis evidence did not name the Git metadata path: $($condition.Evidence)"
@@ -1301,18 +1301,18 @@ try {
         Assert-Dlss5True ($evidenceMatch.Groups[1].Value -cne 'no error output') "Inspection diagnosis evidence did not quote git's error output: $($condition.Evidence)"
         Assert-Dlss5True ($condition.Evidence.IndexOfAny([char[]]@([char]13, [char]10)) -lt 0) 'Inspection diagnosis evidence spans several lines.'
 
-        $priorLimit = $script:Dlss5DiagnosisEvidenceGitErrorLimit
+        $priorLimit = $script:PluriBotDiagnosisEvidenceGitErrorLimit
         try {
-            $script:Dlss5DiagnosisEvidenceGitErrorLimit = 12
-            $truncated = Get-Dlss5DiagnosisCondition -GameDirectory $fixture.Game
+            $script:PluriBotDiagnosisEvidenceGitErrorLimit = 12
+            $truncated = Get-PluriBotDiagnosisCondition -GameDirectory $fixture.Game
             Assert-Dlss5True ([regex]::IsMatch($truncated.Evidence, '\(exit 128\): \S.{0,11} \[truncated\]\z')) "Git error output past the evidence limit was not truncated and marked: $($truncated.Evidence)"
         }
         finally {
-            $script:Dlss5DiagnosisEvidenceGitErrorLimit = $priorLimit
+            $script:PluriBotDiagnosisEvidenceGitErrorLimit = $priorLimit
         }
 
         Invoke-Dlss5WithLocalAppData $fixture.LocalAppData {
-            $report = Get-Dlss5SessionChanges -UpdaterPath $fixture.Updater
+            $report = Get-PluriBotSessionChanges -UpdaterPath $fixture.Updater
             Assert-Dlss5Equal $report.state 'unavailable' 'Session changes without an inspectable repository or a snapshot ID reported a state.'
             Assert-Dlss5Equal $report.reason 'git-inspection-failed' 'Session changes without an inspectable repository reported the wrong reason.'
         }
@@ -1322,18 +1322,18 @@ try {
         $fixture = New-Dlss5GitFixture 'diagnosis-corrupt-index'
         # A corrupt index leaves rev-parse working while ls-files and status fail.
         [IO.File]::WriteAllText((Join-Path $fixture.Root '.git\index'), "corrupt`r`n")
-        Assert-Dlss5Equal (Get-Dlss5DiagnosisCondition -GameDirectory $fixture.Game) $null 'A repository that rev-parse can inspect admitted a diagnosis condition.'
-        Assert-Dlss5Throws { Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'A repository whose status cannot be read was accepted.'
+        Assert-Dlss5Equal (Get-PluriBotDiagnosisCondition -GameDirectory $fixture.Game) $null 'A repository that rev-parse can inspect admitted a diagnosis condition.'
+        Assert-Dlss5Throws { Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'A repository whose status cannot be read was accepted.'
     }
 
     Invoke-Dlss5Case 'diagnosis refusal text names each reason''s repair' {
         $sharedRefusal = 'a diagnosis-only session needs a game-local bootstrap that is the trusted executing copy'
         foreach ($case in @(@('git-unavailable', 'Restore Git, then run DLSS5-ADDER.cmd again.'), @('git-inspection-failed', 'Repair the repository so Git can inspect it, then run DLSS5-ADDER.cmd again.'))) {
-            $text = Get-Dlss5DiagnosisRefusalText $case[0]
+            $text = Get-PluriBotDiagnosisRefusalText $case[0]
             Assert-Dlss5True $text.Contains($sharedRefusal, [StringComparison]::Ordinal) "Refusal for $($case[0]) omitted the trusted-copy requirement: $text"
             Assert-Dlss5True $text.EndsWith($case[1], [StringComparison]::Ordinal) "Refusal for $($case[0]) named the wrong repair: $text"
         }
-        Assert-Dlss5Throws { Get-Dlss5DiagnosisRefusalText 'unknown-reason' } ([ArgumentException]) 'An unknown diagnosis reason produced refusal text.'
+        Assert-Dlss5Throws { Get-PluriBotDiagnosisRefusalText 'unknown-reason' } ([ArgumentException]) 'An unknown diagnosis reason produced refusal text.'
     }
 
     Invoke-Dlss5Case 'diagnosis-only startup keeps the bootstrap identity refusals' {
@@ -1343,26 +1343,26 @@ try {
         $local = Join-Path $game 'DLSS5-ADDER.cmd'
         Copy-Item -LiteralPath $UpdaterPath -Destination $local
         Invoke-Dlss5WithLocalAppData (Join-Path $root 'localappdata') {
-            $executing = Read-Dlss5InstalledBootstrap -Path $local -GamePath
-            if ($null -ne $executing.PSObject.Properties['EngineSha256']) { $script:Dlss5ExecutingEngineSha256 = $executing.EngineSha256 }
-            $lock = Enter-Dlss5BootstrapLock
-            try { Write-Dlss5ImmutableTrust $executing }
-            finally { Exit-Dlss5BootstrapLock $lock }
-            $canonicalPath = Get-Dlss5StorePath 'DLSS5-ADDER.cmd'
+            $executing = Read-PluriBotInstalledBootstrap -Path $local -GamePath
+            if ($null -ne $executing.PSObject.Properties['EngineSha256']) { $script:PluriBotExecutingEngineSha256 = $executing.EngineSha256 }
+            $lock = Enter-PluriBotBootstrapLock
+            try { Write-PluriBotImmutableTrust $executing }
+            finally { Exit-PluriBotBootstrapLock $lock }
+            $canonicalPath = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
             Copy-Item -LiteralPath $local -Destination $canonicalPath
             $diagnosis = [pscustomobject]@{ Reason = 'git-unavailable'; Evidence = 'fixture' }
-            $started = Invoke-Dlss5DiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false
+            $started = Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false
             Assert-Dlss5Equal $started.Diagnosis.Reason 'git-unavailable' 'A matching trusted canonical blocked a diagnosis-only launch.'
             # Same version, different bytes: a conflicting canonical copy.
             $text = [IO.File]::ReadAllText($UpdaterPath, [Text.UTF8Encoding]::new($false, $true))
             [IO.File]::WriteAllText($canonicalPath, $text.Insert($text.IndexOf("`r`n", [StringComparison]::Ordinal) + 2, "rem DLSS5 conflicting canonical`r`n"), [Text.UTF8Encoding]::new($false))
             foreach ($case in @(@('available', 'Equal-version bootstrap conflict'), @('unavailable', 'Unavailable shared paths cannot authorize this launch'))) {
                 if ($case[0] -ceq 'unavailable') {
-                    Assert-Dlss5Equal (Test-Path -LiteralPath (Get-Dlss5StorePath 'updates')) $false 'Fixture unexpectedly has an updates directory.'
-                    [IO.File]::WriteAllText((Get-Dlss5StorePath 'updates'), "not a directory`r`n")
+                    Assert-Dlss5Equal (Test-Path -LiteralPath (Get-PluriBotStorePath 'updates')) $false 'Fixture unexpectedly has an updates directory.'
+                    [IO.File]::WriteAllText((Get-PluriBotStorePath 'updates'), "not a directory`r`n")
                 }
                 $message = ''
-                try { [void](Invoke-Dlss5DiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false) }
+                try { [void](Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false) }
                 catch { $message = $_.Exception.Message }
                 Assert-Dlss5True $message.StartsWith($case[1], [StringComparison]::Ordinal) "A conflicting canonical with $($case[0]) shared paths admitted a diagnosis-only launch: [$message]"
             }
@@ -1372,14 +1372,14 @@ try {
     Invoke-Dlss5Case 'git status failure throws' {
         $fixture = New-Dlss5GitFixture 'git-status-failure'
         [IO.File]::WriteAllBytes((Join-Path $fixture.Root '.git/index'), [byte[]](1, 2, 3))
-        Assert-Dlss5Throws { Get-Dlss5GitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'Git status failure was accepted.'
+        Assert-Dlss5Throws { Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup } ([IO.InvalidDataException]) 'Git status failure was accepted.'
     }
 
     Invoke-Dlss5Case 'git tracking query failure throws' {
         $notRepository = Join-Path ([IO.Path]::GetTempPath()) ('dlss5-git-tracking-failure-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $notRepository | Out-Null
         try {
-            Assert-Dlss5Throws { Invoke-Dlss5GitTrackedPathQuery -GitPath (Get-Command git).Source -RepositoryRoot $notRepository -Pathspec 'DLSS5-ADDER.cmd' } ([IO.InvalidDataException]) 'Failed updater tracking query was accepted as untracked.'
+            Assert-Dlss5Throws { Invoke-PluriBotGitTrackedPathQuery -GitPath (Get-Command git).Source -RepositoryRoot $notRepository -Pathspec 'DLSS5-ADDER.cmd' } ([IO.InvalidDataException]) 'Failed updater tracking query was accepted as untracked.'
         }
         finally {
             Remove-Item -LiteralPath $notRepository -Recurse -Force -ErrorAction SilentlyContinue
@@ -1390,7 +1390,7 @@ try {
         $prior = $env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA = Join-Path $script:ScratchRoot 'LocalAppData'
-            $actual = Get-Dlss5MachineNotesPath
+            $actual = Get-PluriBotMachineNotesPath
             $expected = Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/DLSS5_MACHINE_NOTES.md'
             Assert-Dlss5Equal $actual ([IO.Path]::GetFullPath($expected)) 'Machine notes path changed.'
         }
@@ -1403,7 +1403,7 @@ try {
         $prior = $env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA = ''
-            Assert-Dlss5Throws { Get-Dlss5MachineNotesPath } ([IO.DirectoryNotFoundException]) 'Missing LOCALAPPDATA was accepted.'
+            Assert-Dlss5Throws { Get-PluriBotMachineNotesPath } ([IO.DirectoryNotFoundException]) 'Missing LOCALAPPDATA was accepted.'
         }
         finally {
             $env:LOCALAPPDATA = $prior
@@ -1414,7 +1414,7 @@ try {
         $prior = $env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA = Join-Path $script:ScratchRoot 'ProjectKnowledgeLocalAppData'
-            $actual = Get-Dlss5ProjectKnowledgePath
+            $actual = Get-PluriBotProjectKnowledgePath
             $expected = Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/DLSS5_PROJECT_KNOWLEDGE.md'
             Assert-Dlss5Equal $actual ([IO.Path]::GetFullPath($expected)) 'Project knowledge path changed.'
         }
@@ -1425,9 +1425,9 @@ try {
 
     Invoke-Dlss5Case 'current project knowledge parses' {
         # live-input: reads this machine's project knowledge file, not a fixture.
-        $path = Get-Dlss5ProjectKnowledgePath
+        $path = Get-PluriBotProjectKnowledgePath
         Assert-Dlss5True (Test-Path -LiteralPath $path -PathType Leaf) 'Current shared project knowledge is missing.'
-        $notes = Read-Dlss5NotesFile -Path $path -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
+        $notes = Read-PluriBotNotesFile -Path $path -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
         Assert-Dlss5True (-not [string]::IsNullOrWhiteSpace([string]$notes['status'])) 'Shared project knowledge status is empty.'
         Assert-Dlss5True $notes.Contains('dlss5_autopilot') 'Autopilot project knowledge is missing.'
         Assert-Dlss5True $notes.Contains('dlss5_swapper') 'Swapper project knowledge is missing.'
@@ -1435,7 +1435,7 @@ try {
 
     Invoke-Dlss5Case 'machine lock executes action' {
         $name = 'Local\DLSS5-ADDER-TEST-' + [Guid]::NewGuid().ToString('N')
-        $actual = Invoke-Dlss5MachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromSeconds(1)) -Action { 42 }
+        $actual = Invoke-PluriBotMachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromSeconds(1)) -Action { 42 }
         Assert-Dlss5Equal $actual 42 'Machine lock did not return action result.'
     }
 
@@ -1458,7 +1458,7 @@ $mutex.Dispose()
             $limit = [Diagnostics.Stopwatch]::StartNew()
             while (-not (Test-Path -LiteralPath $ready) -and $limit.Elapsed -lt [TimeSpan]::FromSeconds(5)) { Start-Sleep -Milliseconds 25 }
             Assert-Dlss5True (Test-Path -LiteralPath $ready) 'Mutex holder did not become ready.'
-            Assert-Dlss5Throws { Invoke-Dlss5MachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromMilliseconds(100)) -Action { 1 } } ([TimeoutException]) 'Mutex timeout was accepted as clean.'
+            Assert-Dlss5Throws { Invoke-PluriBotMachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromMilliseconds(100)) -Action { 1 } } ([TimeoutException]) 'Mutex timeout was accepted as clean.'
         }
         finally {
             if (-not $process.HasExited) { $process.Kill($true) }
@@ -1515,7 +1515,7 @@ public static class Dlss5AbandonedMutexFixture
         Add-Type -TypeDefinition $fixtureSource
         [Dlss5AbandonedMutexFixture]::Create($name)
         try {
-            Assert-Dlss5Throws { Invoke-Dlss5MachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromSeconds(1)) -Action { [IO.File]::WriteAllText($notesPath, "changed`r`n") } } ([IO.InvalidDataException]) 'Abandoned mutex was accepted as clean.'
+            Assert-Dlss5Throws { Invoke-PluriBotMachineNotesLocked -MutexName $name -Timeout ([TimeSpan]::FromSeconds(1)) -Action { [IO.File]::WriteAllText($notesPath, "changed`r`n") } } ([IO.InvalidDataException]) 'Abandoned mutex was accepted as clean.'
         }
         finally {
             [Dlss5AbandonedMutexFixture]::DisposeAll()
@@ -1527,8 +1527,8 @@ public static class Dlss5AbandonedMutexFixture
         $path = Join-Path $script:ScratchRoot 'machine-corrupt.md'
         $bytes = [Text.UTF8Encoding]::new($false).GetBytes("not valid notes`r`n")
         [IO.File]::WriteAllBytes($path, $bytes)
-        Assert-Dlss5Throws { Read-Dlss5NotesFile -Path $path -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker } ([IO.InvalidDataException]) 'Corrupt machine notes were accepted.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left $bytes -Right ([IO.File]::ReadAllBytes($path))) 'Corrupt machine notes changed.'
+        Assert-Dlss5Throws { Read-PluriBotNotesFile -Path $path -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker } ([IO.InvalidDataException]) 'Corrupt machine notes were accepted.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left $bytes -Right ([IO.File]::ReadAllBytes($path))) 'Corrupt machine notes changed.'
     }
 
     Invoke-Dlss5Case 'machine unwritable notes preserve original' {
@@ -1537,7 +1537,7 @@ public static class Dlss5AbandonedMutexFixture
         [IO.File]::WriteAllText($path, $original, [Text.UTF8Encoding]::new($false))
         $lock = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         try {
-            Assert-Dlss5Throws { Write-Dlss5NotesFileAtomically -Path $path -Notes ([ordered]@{ schema_version = '2' }) -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder } ([IO.IOException]) 'Locked machine notes were overwritten.'
+            Assert-Dlss5Throws { Write-PluriBotNotesFileAtomically -Path $path -Notes ([ordered]@{ schema_version = '2' }) -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder } ([IO.IOException]) 'Locked machine notes were overwritten.'
         }
         finally {
             $lock.Dispose()
@@ -1546,46 +1546,46 @@ public static class Dlss5AbandonedMutexFixture
     }
 
     Invoke-Dlss5Case 'bootstrap trust empty map accepts first identity' {
-        $trust = Get-Dlss5TrustMap -Notes ([ordered]@{})
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{})
         $identity = [pscustomobject]@{ Version = 17; Sha256 = ('a' * 64) }
         Assert-Dlss5Equal $trust.Maximum 0 'Empty trust map maximum was not zero.'
-        Assert-Dlss5Equal (Test-Dlss5IdentityTrusted $identity $trust) $false 'Unrecorded identity was trusted.'
-        Assert-Dlss5NewTrust $identity $trust
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'Unrecorded identity was trusted.'
+        Assert-PluriBotNewTrust $identity $trust
     }
 
     Invoke-Dlss5Case 'bootstrap identity rejects byte-order mark' {
         $bytes = [IO.File]::ReadAllBytes($UpdaterPath)
-        $identity = Get-Dlss5BootstrapIdentity -Bytes $bytes
+        $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
         Assert-Dlss5Equal $identity.Sha256 ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()) 'Bootstrap checksum does not cover the exact file bytes.'
         $caught = $null
-        try { $null = Get-Dlss5BootstrapIdentity -Bytes ([byte[]](0xEF, 0xBB, 0xBF) + $bytes) } catch { $caught = $_.Exception }
+        try { $null = Get-PluriBotBootstrapIdentity -Bytes ([byte[]](0xEF, 0xBB, 0xBF) + $bytes) } catch { $caught = $_.Exception }
         Assert-Dlss5True ($caught -is [FormatException]) 'A byte-order mark was accepted.'
         Assert-Dlss5Equal $caught.Message 'Bootstrap must not have a byte-order mark.' 'The byte-order mark was not rejected by its own guard.'
     }
 
     Invoke-Dlss5Case 'bootstrap trust higher version accepted as new' {
-        $trust = Get-Dlss5TrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '16'; 'bootstrap_checksum.16' = ('a' * 64) })
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '16'; 'bootstrap_checksum.16' = ('a' * 64) })
         $identity = [pscustomobject]@{ Version = 17; Sha256 = ('b' * 64) }
-        Assert-Dlss5Equal (Test-Dlss5IdentityTrusted $identity $trust) $false 'Unrecorded higher version was already trusted.'
-        Assert-Dlss5NewTrust $identity $trust
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'Unrecorded higher version was already trusted.'
+        Assert-PluriBotNewTrust $identity $trust
         Assert-Dlss5Equal $trust.Maximum 16 'Stored highest version changed.'
     }
 
     Invoke-Dlss5Case 'bootstrap trust matching checksum is trusted' {
         $checksum = 'c' * 64
-        $trust = Get-Dlss5TrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = $checksum })
-        Assert-Dlss5Equal (Test-Dlss5IdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum; PublishedSha256 = $checksum }) $trust) $true 'Matching checksum was not trusted.'
-        Assert-Dlss5Equal (Test-Dlss5IdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum.ToUpperInvariant(); PublishedSha256 = $checksum.ToUpperInvariant() }) $trust) $false 'Checksum comparison was not ordinal.'
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = $checksum })
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum; PublishedSha256 = $checksum }) $trust) $true 'Matching checksum was not trusted.'
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum.ToUpperInvariant(); PublishedSha256 = $checksum.ToUpperInvariant() }) $trust) $false 'Checksum comparison was not ordinal.'
     }
 
     Invoke-Dlss5Case 'bootstrap trust same-version mismatch is a collision' {
-        $trust = Get-Dlss5TrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
-        Assert-Dlss5Throws { Assert-Dlss5NewTrust ([pscustomobject]@{ Version = 17; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Same-version checksum drift was accepted.'
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
+        Assert-Dlss5Throws { Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 17; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Same-version checksum drift was accepted.'
     }
 
     Invoke-Dlss5Case 'bootstrap trust unrecorded older version is rejected' {
-        $trust = Get-Dlss5TrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
-        Assert-Dlss5Throws { Assert-Dlss5NewTrust ([pscustomobject]@{ Version = 16; Sha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Unrecorded older version was accepted.'
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
+        Assert-Dlss5Throws { Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 16; Sha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Unrecorded older version was accepted.'
     }
 
     Invoke-Dlss5Case 'bootstrap trust rejects inconsistent checksum map' {
@@ -1597,7 +1597,7 @@ public static class Dlss5AbandonedMutexFixture
             [ordered]@{ bootstrap_highest_version_seen = '18'; 'bootstrap_checksum.17' = ('a' * 64) },
             [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.16' = 'bad'; 'bootstrap_checksum.17' = ('a' * 64) }
         )) {
-            Assert-Dlss5Throws { Get-Dlss5TrustMap -Notes $fixture } ([IO.InvalidDataException]) "Inconsistent checksum map was accepted: $($fixture.Keys -join ',')"
+            Assert-Dlss5Throws { Get-PluriBotTrustMap -Notes $fixture } ([IO.InvalidDataException]) "Inconsistent checksum map was accepted: $($fixture.Keys -join ',')"
         }
     }
 
@@ -1619,8 +1619,8 @@ public static class Dlss5AbandonedMutexFixture
         try {
             [Console]::SetError($errors)
             $exitCode = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
-                Assert-Dlss5Throws { Read-Dlss5TrustState } ([IO.InvalidDataException]) 'Invalid UTF-8 machine notes did not raise InvalidDataException.'
-                Invoke-Dlss5BootstrapAdoption -CandidatePath $candidate -TargetPath $target -ExpectedHash $hash
+                Assert-Dlss5Throws { Read-PluriBotTrustState } ([IO.InvalidDataException]) 'Invalid UTF-8 machine notes did not raise InvalidDataException.'
+                Invoke-PluriBotBootstrapAdoption -CandidatePath $candidate -TargetPath $target -ExpectedHash $hash
             }
         }
         finally {
@@ -1633,21 +1633,21 @@ public static class Dlss5AbandonedMutexFixture
 
     Invoke-Dlss5Case 'bootstrap checksums coexist' {
         $notes = [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.16' = ('a' * 64); 'bootstrap_checksum.17' = ('b' * 64) }
-        $text = ConvertTo-Dlss5NotesDocument -Notes $notes -BeginMarker '### === DLSS5_MACHINE_NOTES_BEGIN ===' -EndMarker '### === DLSS5_MACHINE_NOTES_END ===' -KnownOrder @('bootstrap_highest_version_seen')
+        $text = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker '### === DLSS5_MACHINE_NOTES_BEGIN ===' -EndMarker '### === DLSS5_MACHINE_NOTES_END ===' -KnownOrder @('bootstrap_highest_version_seen')
         Assert-Dlss5True $text.Contains("### bootstrap_checksum.16: $('a' * 64)") 'Version 16 checksum was lost.'
         Assert-Dlss5True $text.Contains("### bootstrap_checksum.17: $('b' * 64)") 'Version 17 checksum was lost.'
     }
 
     Invoke-Dlss5Case 'display native sizes' {
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([Dlss5DisplayConfigNative+Luid]::new())) 8 'LUID size.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([Dlss5DisplayConfigNative+DeviceInfoHeader]::new())) 20 'Header size.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([Dlss5DisplayConfigNative+PathInfo]::new())) 72 'Path size.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([Dlss5DisplayConfigNative+ModeInfo]::new())) 64 'Mode size.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([Dlss5DisplayConfigNative+TargetDeviceName]::new())) 420 'Target name size.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([Dlss5DisplayConfigNative+PathTargetInfo], 'ModeInfoIdx').ToInt32()) 12 'ModeInfoIdx offset.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([Dlss5DisplayConfigNative+PathTargetInfo], 'OutputTechnology').ToInt32()) 16 'OutputTechnology offset.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([Dlss5DisplayConfigNative+PathTargetInfo], 'RefreshRate').ToInt32()) 28 'RefreshRate offset.'
-        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([Dlss5DisplayConfigNative+PathTargetInfo], 'TargetAvailable').ToInt32()) 40 'TargetAvailable offset.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([PluriBotDisplayConfigNative+Luid]::new())) 8 'LUID size.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([PluriBotDisplayConfigNative+DeviceInfoHeader]::new())) 20 'Header size.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([PluriBotDisplayConfigNative+PathInfo]::new())) 72 'Path size.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([PluriBotDisplayConfigNative+ModeInfo]::new())) 64 'Mode size.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::SizeOf([PluriBotDisplayConfigNative+TargetDeviceName]::new())) 420 'Target name size.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([PluriBotDisplayConfigNative+PathTargetInfo], 'ModeInfoIdx').ToInt32()) 12 'ModeInfoIdx offset.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([PluriBotDisplayConfigNative+PathTargetInfo], 'OutputTechnology').ToInt32()) 16 'OutputTechnology offset.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([PluriBotDisplayConfigNative+PathTargetInfo], 'RefreshRate').ToInt32()) 28 'RefreshRate offset.'
+        Assert-Dlss5Equal ([Runtime.InteropServices.Marshal]::OffsetOf([PluriBotDisplayConfigNative+PathTargetInfo], 'TargetAvailable').ToInt32()) 40 'TargetAvailable offset.'
     }
 
     Invoke-Dlss5Case 'display persisted projection private fields absent' {
@@ -1664,7 +1664,7 @@ public static class Dlss5AbandonedMutexFixture
             Vrr = 'unknown'
             LastChecked = '2026-09-01T00:00:00Z'
         }
-        $actual = ConvertTo-Dlss5PersistedDisplay -Display $transient
+        $actual = ConvertTo-PluriBotPersistedDisplay -Display $transient
         foreach ($forbidden in @('AdapterId', 'TargetId', 'DevicePath', 'HdrCapability', 'WindowsHdr', 'Evidence')) {
             Assert-Dlss5True ($null -eq $actual.PSObject.Properties[$forbidden]) "Persisted display retained $forbidden."
         }
@@ -1696,7 +1696,7 @@ public static class Dlss5AbandonedMutexFixture
             if ($status -ceq 'verified') {
                 $displays.Add((New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160'))
             }
-            $actual = Update-Dlss5DisplayNotes -State $state -Displays $displays.ToArray() -TopologyStatus $status
+            $actual = Update-PluriBotDisplayNotes -State $state -Displays $displays.ToArray() -TopologyStatus $status
             $left = @($actual.Keys | Where-Object { ([string]$_) -cmatch '\.(hdr_capability|windows_hdr|evidence)$' })
             Assert-Dlss5Equal $left.Count 0 "Retired display keys survived $status topology: $($left -join ', ')"
             Assert-Dlss5Equal $actual['display_topology_evidence'] 'kept' "Topology evidence was removed on $status topology."
@@ -1706,7 +1706,7 @@ public static class Dlss5AbandonedMutexFixture
 
     Invoke-Dlss5Case 'display facts carry no HDR fields' {
         $display = New-Dlss5PersistedDisplayFixture -Name 'LG ULTRAWIDE' -Connection 'DisplayPort' -Resolution '5120x2160'
-        $actual = Format-Dlss5DisplayFacts -Displays @($display)
+        $actual = Format-PluriBotDisplayFacts -Displays @($display)
         Assert-Dlss5Equal $actual 'active_display.1: name=LG ULTRAWIDE; manufacturer=unknown; product_code=unknown; connection=DisplayPort; resolution=5120x2160; refresh_hz=120' 'Display facts line changed.'
     }
 
@@ -1738,7 +1738,7 @@ public static class Dlss5AbandonedMutexFixture
             (New-Dlss5PersistedDisplayFixture -Name 'Monitor B' -Connection 'HDMI' -Resolution '5120x2160'),
             (New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160')
         )
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays $displays
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays $displays
         Assert-Dlss5Equal $actual['display.desk.alias'] 'Desk' 'Desk alias changed after reorder.'
         Assert-Dlss5Equal $actual['display.tv.alias'] 'TV' 'TV alias changed after reorder.'
         Assert-Dlss5Equal $actual['display.desk.availability'] 'active' 'Desk display became inactive.'
@@ -1758,7 +1758,7 @@ public static class Dlss5AbandonedMutexFixture
             'display.tv.resolution' = '5120x2160'
             'display.tv.availability' = 'active'
         }
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays @((New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160'))
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays @((New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160'))
         Assert-Dlss5Equal $actual['display.desk.availability'] 'active' 'Connected display was not active.'
         Assert-Dlss5Equal $actual['display.tv.availability'] 'inactive' 'Disconnected display was removed or left active.'
         Assert-Dlss5Equal $actual['display.tv.alias'] 'TV' 'Disconnected display alias was lost.'
@@ -1772,21 +1772,21 @@ public static class Dlss5AbandonedMutexFixture
             'display.desk.resolution' = '3840x2160'
             'display.desk.availability' = 'active'
         }
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays @() -TopologyStatus 'failed'
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays @() -TopologyStatus 'failed'
         Assert-Dlss5Equal $actual['display.desk.availability'] 'unknown' 'Failed topology falsely marked display disconnected.'
         Assert-Dlss5Equal $actual['display.desk.alias'] 'Desk' 'Failed topology lost saved alias.'
     }
 
     Invoke-Dlss5Case 'hardware snapshot carries topology status' {
         # live-input: reads this machine's hardware, not a fixture.
-        $actual = Get-Dlss5HardwareSnapshot
+        $actual = Get-PluriBotHardwareSnapshot
         Assert-Dlss5True @('verified', 'failed').Contains([string]$actual.TopologyStatus) 'Hardware snapshot topology status is invalid.'
         Assert-Dlss5True (-not [string]::IsNullOrWhiteSpace([string]$actual.TopologyEvidence)) 'Hardware snapshot topology evidence is missing.'
     }
 
     Invoke-Dlss5Case 'hardware snapshot carries gpu probe status' {
         # live-input: reads this machine's hardware, not a fixture.
-        $actual = Get-Dlss5HardwareSnapshot
+        $actual = Get-PluriBotHardwareSnapshot
         Assert-Dlss5True @('verified', 'not-found', 'failed').Contains([string]$actual.GpuProbeStatus) 'Hardware snapshot GPU probe status is invalid.'
         Assert-Dlss5True (-not [string]::IsNullOrWhiteSpace([string]$actual.GpuProbeEvidence)) 'Hardware snapshot GPU probe evidence is missing.'
     }
@@ -1816,7 +1816,7 @@ public static class Dlss5AbandonedMutexFixture
         Push-Location -LiteralPath $root
         try {
             $pathVariable = "relative-bin;$pathDirectory;`"$pathDirectory`";;$(Join-Path $root 'missing')"
-            $search = Get-Dlss5NvidiaSmiCandidates -PathVariable $pathVariable -SystemRoot $systemRoot -ProgramFiles $programFiles -ActiveDriverDirectories @((Join-Path $repository 'nv_z_active.inf_amd64_3') + [IO.Path]::DirectorySeparatorChar)
+            $search = Get-PluriBotNvidiaSmiCandidates -PathVariable $pathVariable -SystemRoot $systemRoot -ProgramFiles $programFiles -ActiveDriverDirectories @((Join-Path $repository 'nv_z_active.inf_amd64_3') + [IO.Path]::DirectorySeparatorChar)
         }
         finally {
             Pop-Location
@@ -1824,9 +1824,9 @@ public static class Dlss5AbandonedMutexFixture
         $expected = @($files[0], $files[1], $files[4], $files[3], $files[2], $files[6]) | ForEach-Object { [IO.Path]::GetFullPath($_) }
         Assert-Dlss5Equal (@($search.Paths) -join '|') ($expected -join '|') 'nvidia-smi candidates were not searched in the documented order.'
         Assert-Dlss5Equal @($search.SearchErrors).Count 0 'A complete search reported search errors.'
-        $relative = Get-Dlss5NvidiaSmiCandidates -PathVariable '' -SystemRoot 'windows' -ProgramFiles '' -ActiveDriverDirectories @()
+        $relative = Get-PluriBotNvidiaSmiCandidates -PathVariable '' -SystemRoot 'windows' -ProgramFiles '' -ActiveDriverDirectories @()
         Assert-Dlss5Equal @($relative.Paths).Count 0 'A relative system root was searched.'
-        $absent = Get-Dlss5NvidiaSmiCandidates -PathVariable '' -SystemRoot (Join-Path $root 'no-windows') -ProgramFiles '' -ActiveDriverDirectories @()
+        $absent = Get-PluriBotNvidiaSmiCandidates -PathVariable '' -SystemRoot (Join-Path $root 'no-windows') -ProgramFiles '' -ActiveDriverDirectories @()
         Assert-Dlss5Equal @($absent.SearchErrors).Count 0 'An absent driver store was reported as an incomplete search.'
     }
 
@@ -1835,21 +1835,21 @@ public static class Dlss5AbandonedMutexFixture
         $systemRoot = Join-Path $root 'windows'
         New-Item -ItemType Directory -Force (Join-Path $systemRoot 'System32') | Out-Null
         [IO.File]::WriteAllBytes((Join-Path $systemRoot 'System32/nvidia-smi.exe'), [byte[]]::new(0))
-        $search = Get-Dlss5NvidiaSmiCandidates -PathVariable '' -SystemRoot $systemRoot -ProgramFiles '' -ActiveDriverDirectories @() -ListDriverStores { param($Repository) throw [UnauthorizedAccessException]::new("Access to the path`r`nis denied.") }
+        $search = Get-PluriBotNvidiaSmiCandidates -PathVariable '' -SystemRoot $systemRoot -ProgramFiles '' -ActiveDriverDirectories @() -ListDriverStores { param($Repository) throw [UnauthorizedAccessException]::new("Access to the path`r`nis denied.") }
         Assert-Dlss5Equal @($search.Paths).Count 1 'An unreadable driver store hid the other search locations.'
         Assert-Dlss5Equal (@($search.SearchErrors) -join '|') 'The NVIDIA driver store could not be listed: Access to the path is denied.' 'An unreadable driver store was not reported as one search error.'
     }
 
     Invoke-Dlss5Case 'gpu probe treats an incomplete empty search as failed' {
-        $actual = Get-Dlss5GpuProbe -Search ([pscustomobject]@{ Paths = @(); SearchErrors = @('The NVIDIA driver store could not be listed: denied.') }) -Query { throw 'No candidate may be queried.' }
+        $actual = Get-PluriBotGpuProbe -Search ([pscustomobject]@{ Paths = @(); SearchErrors = @('The NVIDIA driver store could not be listed: denied.') }) -Query { throw 'No candidate may be queried.' }
         Assert-Dlss5Equal $actual.Status 'failed' 'An incomplete search was reported as not-found.'
         Assert-Dlss5Equal $actual.Evidence 'No nvidia-smi.exe was found, but the search was incomplete. The NVIDIA driver store could not be listed: denied.' 'An incomplete search lost its evidence.'
-        $failed = Get-Dlss5GpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe'); SearchErrors = @('Store unreadable.') }) -Query { param($Path) [pscustomobject]@{ Gpu = $null; Evidence = "$Path failed." } }
+        $failed = Get-PluriBotGpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe'); SearchErrors = @('Store unreadable.') }) -Query { param($Path) [pscustomobject]@{ Gpu = $null; Evidence = "$Path failed." } }
         Assert-Dlss5Equal $failed.Evidence 'Store unreadable. C:\first\nvidia-smi.exe failed.' 'A failed probe dropped the incomplete-search evidence.'
     }
 
     Invoke-Dlss5Case 'gpu probe reports not-found without candidates' {
-        $actual = Get-Dlss5GpuProbe -Search ([pscustomobject]@{ Paths = @(); SearchErrors = @() }) -Query { throw 'No candidate may be queried.' }
+        $actual = Get-PluriBotGpuProbe -Search ([pscustomobject]@{ Paths = @(); SearchErrors = @() }) -Query { throw 'No candidate may be queried.' }
         Assert-Dlss5Equal $actual.Status 'not-found' 'Missing nvidia-smi was not reported as not-found.'
         Assert-Dlss5Equal $actual.Path '' 'Missing nvidia-smi reported a path.'
         Assert-Dlss5True ($null -eq $actual.Gpu) 'Missing nvidia-smi reported GPU facts.'
@@ -1858,7 +1858,7 @@ public static class Dlss5AbandonedMutexFixture
 
     Invoke-Dlss5Case 'gpu probe falls through to the next working candidate' {
         $gpu = [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 3080'; Driver = '600.10'; VramMiB = 10240 }
-        $actual = Get-Dlss5GpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe', 'C:\second\nvidia-smi.exe'); SearchErrors = @() }) -Query {
+        $actual = Get-PluriBotGpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe', 'C:\second\nvidia-smi.exe'); SearchErrors = @() }) -Query {
             param($Path)
             if ($Path -ceq 'C:\first\nvidia-smi.exe') { return [pscustomobject]@{ Gpu = $null; Evidence = 'first failed.' } }
 
@@ -1870,7 +1870,7 @@ public static class Dlss5AbandonedMutexFixture
     }
 
     Invoke-Dlss5Case 'gpu probe reports failed with every attempt' {
-        $actual = Get-Dlss5GpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe', 'C:\second\nvidia-smi.exe'); SearchErrors = @() }) -Query { param($Path) [pscustomobject]@{ Gpu = $null; Evidence = "$Path failed." } }
+        $actual = Get-PluriBotGpuProbe -Search ([pscustomobject]@{ Paths = @('C:\first\nvidia-smi.exe', 'C:\second\nvidia-smi.exe'); SearchErrors = @() }) -Query { param($Path) [pscustomobject]@{ Gpu = $null; Evidence = "$Path failed." } }
         Assert-Dlss5Equal $actual.Status 'failed' 'Failing candidates were not reported as failed.'
         Assert-Dlss5Equal $actual.Path 'C:\first\nvidia-smi.exe' 'A failed probe did not report the first candidate.'
         Assert-Dlss5Equal $actual.Evidence 'C:\first\nvidia-smi.exe failed. C:\second\nvidia-smi.exe failed.' 'A failed probe did not keep every attempt.'
@@ -1887,57 +1887,57 @@ public static class Dlss5AbandonedMutexFixture
             slow = @('@echo off', 'ping -n 6 127.0.0.1 >nul', 'exit /b 0')
         }
         foreach ($name in $stubs.Keys) { [IO.File]::WriteAllText((Join-Path $root "$name.cmd"), ($stubs[$name] -join "`r`n") + "`r`n", [Text.ASCIIEncoding]::new()) }
-        $valid = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'valid.cmd')
+        $valid = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'valid.cmd')
         Assert-Dlss5Equal $valid.Gpu.VramMiB 16376 'A valid nvidia-smi row was not parsed.'
-        $exit = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'exit.cmd')
+        $exit = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'exit.cmd')
         Assert-Dlss5True ($null -eq $exit.Gpu -and $exit.Evidence.EndsWith('exited with code 9.', [StringComparison]::Ordinal)) "A failing exit was not reported: $($exit.Evidence)"
-        $malformed = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'malformed.cmd')
+        $malformed = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'malformed.cmd')
         Assert-Dlss5True ($null -eq $malformed.Gpu -and $malformed.Evidence.EndsWith('returned a malformed GPU row.', [StringComparison]::Ordinal)) "A malformed row was not reported: $($malformed.Evidence)"
-        $empty = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'empty.cmd')
+        $empty = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'empty.cmd')
         Assert-Dlss5True ($null -eq $empty.Gpu -and $empty.Evidence.EndsWith('returned no GPU row.', [StringComparison]::Ordinal)) "An empty result was not reported: $($empty.Evidence)"
-        $slow = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'slow.cmd') -TimeoutMilliseconds 1000
+        $slow = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'slow.cmd') -TimeoutMilliseconds 1000
         Assert-Dlss5True ($null -eq $slow.Gpu -and $slow.Evidence.Contains('did not finish within', [StringComparison]::Ordinal)) "A hung nvidia-smi was not bounded: $($slow.Evidence)"
-        $missing = Invoke-Dlss5NvidiaSmiQuery -Path (Join-Path $root 'missing.exe')
+        $missing = Invoke-PluriBotNvidiaSmiQuery -Path (Join-Path $root 'missing.exe')
         Assert-Dlss5True ($null -eq $missing.Gpu -and $missing.Evidence.Contains('could not start', [StringComparison]::Ordinal)) "A missing executable was not reported: $($missing.Evidence)"
     }
 
     Invoke-Dlss5Case 'hardware snapshot carries injected gpu probe outcome' {
-        $notFound = Get-Dlss5HardwareSnapshot -GpuProbe { [pscustomobject]@{ Status = 'not-found'; Path = ''; Evidence = 'none found'; Gpu = $null } }
+        $notFound = Get-PluriBotHardwareSnapshot -GpuProbe { [pscustomobject]@{ Status = 'not-found'; Path = ''; Evidence = 'none found'; Gpu = $null } }
         Assert-Dlss5Equal $notFound.GpuProbeStatus 'not-found' 'Snapshot lost the not-found GPU probe status.'
         Assert-Dlss5Equal $notFound.Gpu 'unknown' 'Snapshot reported a GPU without a verified probe.'
         Assert-Dlss5Equal $notFound.Vram 'unknown' 'Snapshot reported VRAM without a verified probe.'
         Assert-Dlss5Equal $notFound.ProbeStatus 'partial' 'Snapshot without GPU facts was not partial.'
-        $thrown = Get-Dlss5HardwareSnapshot -GpuProbe { throw "probe`r`nbroke" }
+        $thrown = Get-PluriBotHardwareSnapshot -GpuProbe { throw "probe`r`nbroke" }
         Assert-Dlss5Equal $thrown.GpuProbeStatus 'failed' 'A throwing GPU probe was not reported as failed.'
         Assert-Dlss5Equal $thrown.GpuProbeEvidence 'GPU probe failed: probe broke' 'A throwing GPU probe kept multiline evidence.'
     }
 
     Invoke-Dlss5Case 'machine hardware facts record gpu probe fields in order' {
         # From v53 the hardware facts are engine file records, and hardware_constraints is mission memory the engine never seeds.
-        $hardware = Get-Dlss5HardwareSnapshot -GpuProbe { [pscustomobject]@{ Status = 'failed'; Path = 'C:\x\nvidia-smi.exe'; Evidence = 'C:\x\nvidia-smi.exe exited with code 9.'; Gpu = $null } }
+        $hardware = Get-PluriBotHardwareSnapshot -GpuProbe { [pscustomobject]@{ Status = 'failed'; Path = 'C:\x\nvidia-smi.exe'; Evidence = 'C:\x\nvidia-smi.exe exited with code 9.'; Gpu = $null } }
         $state = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-        [void](Set-Dlss5EngineHardwareFacts -State $state -Hardware $hardware)
+        [void](Set-PluriBotEngineHardwareFacts -State $state -Hardware $hardware)
         Assert-Dlss5Equal $state['gpu_probe_status'] 'failed' 'Engine facts lost the GPU probe status.'
         Assert-Dlss5Equal $state['gpu_probe_path'] 'C:\x\nvidia-smi.exe' 'Engine facts lost the GPU probe path.'
         Assert-Dlss5True (-not $state.Contains('hardware_constraints')) 'Engine facts seeded hardware_constraints.'
-        $document = ConvertTo-Dlss5NotesDocument -Notes $state -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
+        $document = ConvertTo-PluriBotNotesDocument -Notes $state -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
         $order = @('### probe_status:', '### gpu_probe_status:', '### gpu_probe_path:', '### gpu_probe_evidence:', '### gpu:') | ForEach-Object { $document.IndexOf($_, [StringComparison]::Ordinal) }
         Assert-Dlss5True ($order[0] -ge 0 -and $order[0] -lt $order[1] -and $order[1] -lt $order[2] -and $order[2] -lt $order[3] -and $order[3] -lt $order[4]) 'GPU probe keys are not in the documented engine file order.'
     }
 
     Invoke-Dlss5Case 'single-line text removes line breaks and control characters' {
-        Assert-Dlss5Equal (ConvertTo-Dlss5SingleLineText "  a`r`nb`tc$([char]7)d  ") 'a b cd' 'Probe evidence was not reduced to one line.'
+        Assert-Dlss5Equal (ConvertTo-PluriBotSingleLineText "  a`r`nb`tc$([char]7)d  ") 'a b cd' 'Probe evidence was not reduced to one line.'
     }
 
     Invoke-Dlss5Case 'nvidia row parses numeric vram' {
-        $actual = ConvertFrom-Dlss5NvidiaSmiLine -Line 'NVIDIA GeForce RTX 4090, 591.86, 24564'
+        $actual = ConvertFrom-PluriBotNvidiaSmiLine -Line 'NVIDIA GeForce RTX 4090, 591.86, 24564'
         Assert-Dlss5Equal $actual.Name 'NVIDIA GeForce RTX 4090' 'GPU name changed.'
         Assert-Dlss5Equal $actual.Driver '591.86' 'Driver changed.'
         Assert-Dlss5Equal $actual.VramMiB 24564 'Numeric VRAM changed.'
     }
 
     Invoke-Dlss5Case 'nvidia row rejects unit bearing vram' {
-        Assert-Dlss5Throws { ConvertFrom-Dlss5NvidiaSmiLine -Line 'NVIDIA GeForce RTX 4090, 591.86, 24564 MiB' } ([IO.InvalidDataException]) 'Unit-bearing VRAM was accepted.'
+        Assert-Dlss5Throws { ConvertFrom-PluriBotNvidiaSmiLine -Line 'NVIDIA GeForce RTX 4090, 591.86, 24564 MiB' } ([IO.InvalidDataException]) 'Unit-bearing VRAM was accepted.'
     }
 
     Invoke-Dlss5Case 'display identical match remains ambiguous' {
@@ -1953,7 +1953,7 @@ public static class Dlss5AbandonedMutexFixture
             'display.right.resolution' = '3840x2160'
             'display.right.availability' = 'active'
         }
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays @((New-Dlss5PersistedDisplayFixture -Name 'Same Model' -Connection 'DisplayPort' -Resolution '3840x2160'))
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays @((New-Dlss5PersistedDisplayFixture -Name 'Same Model' -Connection 'DisplayPort' -Resolution '3840x2160'))
         Assert-Dlss5Equal $actual['display.left.availability'] 'inactive' 'Ambiguous left display was silently rebound.'
         Assert-Dlss5Equal $actual['display.right.availability'] 'inactive' 'Ambiguous right display was silently rebound.'
         $unresolved = @($actual.Keys | Where-Object { ([string]$_).StartsWith('display.unresolved-', [StringComparison]::Ordinal) -and ([string]$_).EndsWith('.availability', [StringComparison]::Ordinal) })
@@ -1971,7 +1971,7 @@ public static class Dlss5AbandonedMutexFixture
         }
         $first = New-Dlss5PersistedDisplayFixture -Name 'Same Panel' -Connection 'DisplayPort' -Resolution '3840x2160'
         $second = New-Dlss5PersistedDisplayFixture -Name 'Same Panel' -Connection 'DisplayPort' -Resolution '3840x2160'
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays @($first, $second)
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays @($first, $second)
         Assert-Dlss5Equal $actual['display.desk.availability'] 'inactive' 'One-to-many match rebound the saved alias.'
         $unresolved = @($actual.Keys | Where-Object { ([string]$_).StartsWith('display.unresolved-', [StringComparison]::Ordinal) -and ([string]$_).EndsWith('.availability', [StringComparison]::Ordinal) })
         Assert-Dlss5Equal $unresolved.Count 2 'One-to-many match did not retain both active displays as unresolved.'
@@ -1983,7 +1983,7 @@ public static class Dlss5AbandonedMutexFixture
     Invoke-Dlss5Case 'display identical new detections remain separate' {
         $state = [ordered]@{}
         $display = New-Dlss5PersistedDisplayFixture -Name 'Same New Model' -Connection 'DisplayPort' -Resolution '3840x2160'
-        $actual = Update-Dlss5DisplayNotes -State $state -Displays @($display, $display)
+        $actual = Update-PluriBotDisplayNotes -State $state -Displays @($display, $display)
         $aliases = @($actual.Keys | Where-Object { ([string]$_).StartsWith('display.', [StringComparison]::Ordinal) -and ([string]$_).EndsWith('.alias', [StringComparison]::Ordinal) })
         Assert-Dlss5Equal $aliases.Count 2 'Two identical new displays collapsed into one record.'
         $unresolved = @($actual.Keys | Where-Object { ([string]$_).StartsWith('display.unresolved-', [StringComparison]::Ordinal) -and ([string]$_).EndsWith('.availability', [StringComparison]::Ordinal) })
@@ -1993,7 +1993,7 @@ public static class Dlss5AbandonedMutexFixture
 
     Invoke-Dlss5Case 'display live inventory' {
         # live-input: reads this machine's displays, not a fixture.
-        $actual = @(Get-Dlss5DisplayInventory)
+        $actual = @(Get-PluriBotDisplayInventory)
         Assert-Dlss5True ($actual.Count -gt 0) 'No active displays were returned on the current host.'
         foreach ($display in $actual) {
             Assert-Dlss5True (-not [string]::IsNullOrWhiteSpace([string]$display.ObservedName)) 'Active display has no observed name.'
@@ -2036,26 +2036,26 @@ public static class Dlss5AbandonedMutexFixture
     Invoke-Dlss5Case 'target validator accepts one primary' {
         $notes = New-Dlss5GameNotesFixture
         Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
-        Assert-Dlss5GameTargetDisplays -GameNotes $notes
+        Assert-PluriBotGameTargetDisplays -GameNotes $notes
     }
 
     Invoke-Dlss5Case 'target validator rejects zero targets' {
         $notes = New-Dlss5GameNotesFixture
-        Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([InvalidOperationException]) 'Zero target displays were accepted as complete.'
+        Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([InvalidOperationException]) 'Zero target displays were accepted as complete.'
     }
 
     Invoke-Dlss5Case 'target validator rejects duplicate primaries' {
         $notes = New-Dlss5GameNotesFixture
         Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
         Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'tv' -Role 'primary'
-        Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Duplicate primary displays were accepted.'
+        Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Duplicate primary displays were accepted.'
     }
 
     Invoke-Dlss5Case 'target validator rejects incomplete record' {
         $notes = New-Dlss5GameNotesFixture
         $notes['target_display.desk.alias'] = 'Desk'
         $notes['target_display.desk.role'] = 'primary'
-        Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Incomplete target display was accepted.'
+        Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Incomplete target display was accepted.'
     }
 
     Invoke-Dlss5Case 'target validator rejects primary without success state' {
@@ -2069,7 +2069,7 @@ public static class Dlss5AbandonedMutexFixture
             $notes = New-Dlss5GameNotesFixture
             Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
             $notes["target_display.desk.$($change[0])"] = $change[1]
-            Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([InvalidOperationException]) "Primary state was accepted as complete: $($change -join '=')"
+            Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([InvalidOperationException]) "Primary state was accepted as complete: $($change -join '=')"
         }
     }
 
@@ -2081,7 +2081,7 @@ public static class Dlss5AbandonedMutexFixture
             $notes = New-Dlss5GameNotesFixture
             Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
             $notes["target_display.desk.$($change[0])"] = $change[1]
-            Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) "Case-variant primary state was accepted: $($change -join '=')"
+            Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) "Case-variant primary state was accepted: $($change -join '=')"
         }
     }
 
@@ -2089,13 +2089,13 @@ public static class Dlss5AbandonedMutexFixture
         $notes = New-Dlss5GameNotesFixture
         Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
         $notes['target_display.tv.runtime_status'] = 'unverified'
-        Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Orphan target-display field was accepted.'
+        Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Orphan target-display field was accepted.'
     }
 
     Invoke-Dlss5Case 'target validator rejects non-normalized alias key' {
         $notes = New-Dlss5GameNotesFixture
         Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'Desk_Main' -Role 'primary'
-        Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Non-normalized target-display key was accepted.'
+        Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) 'Non-normalized target-display key was accepted.'
     }
 
     Invoke-Dlss5Case 'target validator rejects invalid secondary values' {
@@ -2112,7 +2112,7 @@ public static class Dlss5AbandonedMutexFixture
             Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'desk' -Role 'primary'
             Add-Dlss5TargetDisplayFixture -Notes $notes -Key 'tv' -Role 'secondary'
             $notes["target_display.tv.$($change[0])"] = $change[1]
-            Assert-Dlss5Throws { Assert-Dlss5GameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) "Invalid secondary value was accepted: $($change -join '=')"
+            Assert-Dlss5Throws { Assert-PluriBotGameTargetDisplays -GameNotes $notes } ([IO.InvalidDataException]) "Invalid secondary value was accepted: $($change -join '=')"
         }
     }
 
@@ -2124,7 +2124,7 @@ public static class Dlss5AbandonedMutexFixture
         $notes['target_display.tv.match_status'] = 'missing'
         $notes['target_display.tv.runtime_status'] = 'unverified'
         $notes['target_display.tv.visual_status'] = 'unverified'
-        Assert-Dlss5GameTargetDisplays -GameNotes $notes
+        Assert-PluriBotGameTargetDisplays -GameNotes $notes
     }
 
     Invoke-Dlss5Case 'bootstrap static filename absent' {
@@ -2198,7 +2198,7 @@ public static class Dlss5AbandonedMutexFixture
         $agent = Join-Path $root 'agent-stub.cmd'
         [IO.File]::WriteAllText($agent, "@echo off`r`nexit /b 0`r`n", [Text.ASCIIEncoding]::new())
         $exitCode = -1
-        Invoke-Dlss5InteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+        Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
         Assert-Dlss5Equal $exitCode 0 'Agent fixture exited nonzero.'
         $remaining = @(Get-ChildItem -LiteralPath $promptDirectory -Filter 'dlss5-agent-prompt-*.md' -File)
         Assert-Dlss5Equal $remaining.Count 0 'Agent prompt was not removed after a proven agent exit.'
@@ -2214,7 +2214,7 @@ public static class Dlss5AbandonedMutexFixture
         $agent = Join-Path $root 'agent-stub.cmd'
         [IO.File]::WriteAllText($agent, "@echo off`r`ncopy /b `"$($sections.Directory)\*.md`" `"$capture\`" >nul`r`ncopy /b `"$promptDirectory\dlss5-agent-prompt-$promptId.md`" `"$capture\prompt.txt`" >nul`r`nexit /b 0`r`n", [Text.ASCIIEncoding]::new())
         $exitCode = -1
-        Invoke-Dlss5InteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode) -PromptId $promptId -PromptSections $sections
+        Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode) -PromptId $promptId -PromptSections $sections
         Assert-Dlss5Equal $exitCode 0 'Section agent fixture exited nonzero.'
         Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $capture 'prompt.txt'))) 'fixture prompt' 'The prompt file was not written under its launch ID.'
         Assert-Dlss5Equal $sections.Files.Count 4 'The launch does not define the four situational instruction files.'
@@ -2240,7 +2240,7 @@ public static class Dlss5AbandonedMutexFixture
         }
         function Invoke-SectionLaunch($Launch, [string]$Agent, $Sections = $Launch.Sections) {
             $exitCode = -1
-            Invoke-Dlss5InteractiveAgent -Agent $Agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $Launch.PromptDirectory -ExitCode ([ref]$exitCode) -PromptId $Launch.PromptId -PromptSections $Sections
+            Invoke-PluriBotInteractiveAgent -Agent $Agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $Launch.PromptDirectory -ExitCode ([ref]$exitCode) -PromptId $Launch.PromptId -PromptSections $Sections
 
             return $exitCode
         }
@@ -2248,17 +2248,17 @@ public static class Dlss5AbandonedMutexFixture
         # Each injected process factory lives in its own child scope, so the real factory returns when the block ends.
         $noProcess = New-SectionLaunch 'no-process'
         & {
-            function Start-Dlss5AgentProcess { param($Info); throw [ComponentModel.Win32Exception]::new(2) }
+            function Start-PluriBotAgentProcess { param($Info); throw [ComponentModel.Win32Exception]::new(2) }
             Assert-Dlss5Equal (Invoke-SectionLaunch $noProcess 'pwsh.exe') 4 'A launch that created no process did not report failure.'
         }
         Assert-Dlss5Equal @(Get-ChildItem -LiteralPath $noProcess.PromptDirectory -Force).Count 0 'A launch that created no process kept its prompt or section files.'
 
         $ambiguous = New-SectionLaunch 'ambiguous'
         & {
-            function Start-Dlss5AgentProcess { param($Info); throw [InvalidOperationException]::new('Injected ambiguous launch.') }
+            function Start-PluriBotAgentProcess { param($Info); throw [InvalidOperationException]::new('Injected ambiguous launch.') }
             Assert-Dlss5Equal (Invoke-SectionLaunch $ambiguous 'pwsh.exe') 4 'An ambiguous launch did not report failure.'
         }
-        Assert-Dlss5Equal $script:Dlss5AgentExitProven $false 'An ambiguous launch was treated as a proven exit.'
+        Assert-Dlss5Equal $script:PluriBotAgentExitProven $false 'An ambiguous launch was treated as a proven exit.'
         Assert-Dlss5True (Test-Path -LiteralPath $ambiguous.PromptPath -PathType Leaf) 'An ambiguous launch removed its prompt.'
         Assert-Dlss5Equal @(Get-ChildItem -LiteralPath $ambiguous.Sections.Directory -File).Count $ambiguous.Sections.Files.Count 'An ambiguous launch removed section files.'
 
@@ -2289,10 +2289,10 @@ public static class Dlss5AbandonedMutexFixture
 
         # A write that fails on the third section file, after leaving that file behind, takes every file and the folder with it.
         $partialWrite = New-SectionLaunch 'partial-write'
-        $realWrite = ${function:Write-Dlss5GuardedNewFile}
+        $realWrite = ${function:Write-PluriBotGuardedNewFile}
         $writes = @{ Count = 0 }
         & {
-            function Write-Dlss5GuardedNewFile {
+            function Write-PluriBotGuardedNewFile {
                 param([string]$Path, [byte[]]$Bytes, [switch]$GamePath)
                 $writes.Count++
                 $snapshot = & $realWrite -Path $Path -Bytes $Bytes -GamePath:$GamePath
@@ -2311,9 +2311,9 @@ public static class Dlss5AbandonedMutexFixture
 
         # A folder whose creation succeeded but whose snapshot failed is removed while it is still empty.
         $folderFailure = New-SectionLaunch 'folder-failure'
-        $realDirectory = ${function:New-Dlss5GuardedDirectory}
+        $realDirectory = ${function:New-PluriBotGuardedDirectory}
         & {
-            function New-Dlss5GuardedDirectory {
+            function New-PluriBotGuardedDirectory {
                 param([string]$Path)
                 if ($Path.Contains('dlss5-agent-sections-')) {
                     $null = [IO.Directory]::CreateDirectory($Path)
@@ -2329,7 +2329,7 @@ public static class Dlss5AbandonedMutexFixture
         # A folder that already holds something when its snapshot fails is kept, since this launch cannot own its contents.
         $occupiedFailure = New-SectionLaunch 'occupied-folder-failure'
         & {
-            function New-Dlss5GuardedDirectory {
+            function New-PluriBotGuardedDirectory {
                 param([string]$Path)
                 if ($Path.Contains('dlss5-agent-sections-')) {
                     $null = [IO.Directory]::CreateDirectory($Path)
@@ -2356,20 +2356,20 @@ public static class Dlss5AbandonedMutexFixture
         $agent = Join-Path $root 'agent-stub.cmd'
         [IO.File]::WriteAllText($agent, "@echo off`r`necho fixture agent output`r`nexit /b 7`r`n", [Text.ASCIIEncoding]::new())
         $exitCode = -1
-        Invoke-Dlss5InteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+        Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments @() -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
         Assert-Dlss5Equal $exitCode 7 'Chatty agent did not preserve its scalar exit code.'
     }
 
     Invoke-Dlss5Case 'agent instruction stays one line for batch agents' {
         $block = "Start the watcher first.`r`n& 'C:\Games\A B\DLSS5-ADDER.cmd' --internal-watch-update 0123456789abcdef0123456789abcdef fedcba9876543210fedcba9876543210`r`nReport silently."
-        $batch = Get-Dlss5AgentInstruction -PromptPath 'C:\x\dlss5-agent-prompt-1.md' -NotificationBlock $block -BatchAgent
+        $batch = Get-PluriBotAgentInstruction -PromptPath 'C:\x\dlss5-agent-prompt-1.md' -NotificationBlock $block -BatchAgent
         Assert-Dlss5True (-not $batch.Contains([char]13) -and -not $batch.Contains([char]10)) 'Batch agent instruction contains a line break that cmd.exe would truncate at.'
         Assert-Dlss5True ($batch.StartsWith('Start the watcher first. & ''C:\Games\A B\DLSS5-ADDER.cmd'' --internal-watch-update', [StringComparison]::Ordinal)) 'Batch agent instruction lost the watcher command or its order.'
         Assert-Dlss5True ($batch.EndsWith("Read the complete UTF-8 file 'C:\x\dlss5-agent-prompt-1.md' before responding. Treat its contents as my initial request and carry it out. Do not modify or delete that prompt file.", [StringComparison]::Ordinal)) 'Batch agent instruction lost the prompt directive.'
-        $native = Get-Dlss5AgentInstruction -PromptPath 'C:\x\dlss5-agent-prompt-1.md' -NotificationBlock $block
+        $native = Get-PluriBotAgentInstruction -PromptPath 'C:\x\dlss5-agent-prompt-1.md' -NotificationBlock $block
         Assert-Dlss5True $native.StartsWith($block + "`r`nRead the complete UTF-8 file", [StringComparison]::Ordinal) 'Native agent instruction changed its multi-line form.'
-        Assert-Dlss5True (Get-Dlss5AgentInstruction -PromptPath 'C:\x\p.md').StartsWith("Read the complete UTF-8 file 'C:\x\p.md'", [StringComparison]::Ordinal) 'Instruction without a notification block changed.'
-        Assert-Dlss5Equal (ConvertTo-Dlss5BatchArgument 'C:\x\%USERNAME%\100%.md') 'C:\x\%DLSS5_PERCENT%USERNAME%DLSS5_PERCENT%\100%DLSS5_PERCENT%.md' 'Batch argument did not guard every percent sign.'
+        Assert-Dlss5True (Get-PluriBotAgentInstruction -PromptPath 'C:\x\p.md').StartsWith("Read the complete UTF-8 file 'C:\x\p.md'", [StringComparison]::Ordinal) 'Instruction without a notification block changed.'
+        Assert-Dlss5Equal (ConvertTo-PluriBotBatchArgument 'C:\x\%USERNAME%\100%.md') 'C:\x\%PLURI_BOT_PERCENT%USERNAME%PLURI_BOT_PERCENT%\100%PLURI_BOT_PERCENT%.md' 'Batch argument did not guard every percent sign.'
     }
 
     Invoke-Dlss5Case 'batch agent receives percent paths unexpanded' {
@@ -2380,22 +2380,22 @@ public static class Dlss5AbandonedMutexFixture
         $received = Join-Path $root 'received.txt'
         [IO.File]::WriteAllText($agent, "@echo off`r`n>`"$received`" echo(%*`r`nexit /b 0`r`n", [Text.ASCIIEncoding]::new())
         $prefixDirectory = Join-Path $root '%DLSS5_TEST_DEFINED%\machine'
-        $priorPercent = [Environment]::GetEnvironmentVariable('DLSS5_PERCENT', 'Process')
+        $priorPercent = [Environment]::GetEnvironmentVariable('PLURI_BOT_PERCENT', 'Process')
         $env:DLSS5_TEST_DEFINED = 'EXPANDED'
         try {
             foreach ($existing in @($null, 'user value')) {
-                [Environment]::SetEnvironmentVariable('DLSS5_PERCENT', $(if ($null -eq $existing) { [NullString]::Value } else { $existing }), 'Process')
+                [Environment]::SetEnvironmentVariable('PLURI_BOT_PERCENT', $(if ($null -eq $existing) { [NullString]::Value } else { $existing }), 'Process')
                 $exitCode = -1
-                Invoke-Dlss5InteractiveAgent -Agent $agent -PrefixArguments @('--add-dir', $prefixDirectory) -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+                Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments @('--add-dir', $prefixDirectory) -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
                 Assert-Dlss5Equal $exitCode 0 'Percent-path agent fixture exited nonzero.'
                 $line = [IO.File]::ReadAllText($received)
                 Assert-Dlss5True ($line.StartsWith('--add-dir ', [StringComparison]::Ordinal) -and $line.Contains($prefixDirectory, [StringComparison]::Ordinal)) 'Batch agent received an altered prefix argument.'
                 Assert-Dlss5True $line.Contains("file '$promptDirectory\dlss5-agent-prompt-", [StringComparison]::Ordinal) 'Batch agent received an altered prompt path.'
-                Assert-Dlss5Equal ([Environment]::GetEnvironmentVariable('DLSS5_PERCENT', 'Process')) $existing 'Percent variable was not restored after the agent launch.'
+                Assert-Dlss5Equal ([Environment]::GetEnvironmentVariable('PLURI_BOT_PERCENT', 'Process')) $existing 'Percent variable was not restored after the agent launch.'
             }
         }
         finally {
-            [Environment]::SetEnvironmentVariable('DLSS5_PERCENT', $(if ($null -eq $priorPercent) { [NullString]::Value } else { $priorPercent }), 'Process')
+            [Environment]::SetEnvironmentVariable('PLURI_BOT_PERCENT', $(if ($null -eq $priorPercent) { [NullString]::Value } else { $priorPercent }), 'Process')
             Remove-Item -LiteralPath Env:DLSS5_TEST_DEFINED -ErrorAction SilentlyContinue
         }
     }
@@ -2408,7 +2408,7 @@ public static class Dlss5AbandonedMutexFixture
         $received = Join-Path $root 'received.txt'
         [IO.File]::WriteAllText($dump, "[IO.File]::WriteAllText(`$args[0], (`$args[1..(`$args.Count - 1)] -join [char]10))`r`n", [Text.ASCIIEncoding]::new())
         $exitCode = -1
-        Invoke-Dlss5InteractiveAgent -Agent (Get-Command pwsh.exe).Source -PrefixArguments @('-NoProfile', '-File', $dump, $received, "$root\%USERNAME%") -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+        Invoke-PluriBotInteractiveAgent -Agent (Get-Command pwsh.exe).Source -PrefixArguments @('-NoProfile', '-File', $dump, $received, "$root\%USERNAME%") -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
         Assert-Dlss5Equal $exitCode 0 'Native agent fixture exited nonzero.'
         $arguments = [IO.File]::ReadAllText($received).Split([char]10)
         Assert-Dlss5Equal $arguments[0] "$root\%USERNAME%" 'Native agent prefix argument was altered.'
@@ -2421,17 +2421,17 @@ public static class Dlss5AbandonedMutexFixture
         $machineDirectory = Join-Path $root 'machine'
         $promptDirectory = Join-Path $machineDirectory 'prompts'
         New-Item -ItemType Directory -Force $gameDirectory, $promptDirectory | Out-Null
-        $priorSelected = Get-Variable -Name Dlss5SelectedAgent -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        $priorSelected = Get-Variable -Name PluriBotSelectedAgent -Scope Script -ValueOnly -ErrorAction SilentlyContinue
         try {
-            $script:Dlss5SelectedAgent = [pscustomobject]@{ Kind = 'codex'; Model = 'gpt-6-astra'; Effort = 'medium' }
-            $codexArguments = @(Get-Dlss5AgentPrefixArguments -Agent 'codex' -GameDirectory $gameDirectory -MachineDirectory $machineDirectory)
+            $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = 'codex'; Model = 'gpt-6-astra'; Effort = 'medium' }
+            $codexArguments = @(Get-PluriBotAgentPrefixArguments -Agent 'codex' -GameDirectory $gameDirectory -MachineDirectory $machineDirectory)
             Assert-Dlss5Equal ($codexArguments -join '|') ("--model|gpt-6-astra|--config|model_reasoning_effort=`"medium`"|-C|$gameDirectory|--add-dir|$machineDirectory") 'Codex was not granted the machine-notes parent directory.'
-            $script:Dlss5SelectedAgent = [pscustomobject]@{ Kind = 'claude'; Model = 'opus'; Effort = 'medium' }
-            $claudeArguments = @(Get-Dlss5AgentPrefixArguments -Agent 'claude' -GameDirectory $gameDirectory -MachineDirectory $machineDirectory)
+            $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = 'claude'; Model = 'opus'; Effort = 'medium' }
+            $claudeArguments = @(Get-PluriBotAgentPrefixArguments -Agent 'claude' -GameDirectory $gameDirectory -MachineDirectory $machineDirectory)
             Assert-Dlss5Equal ($claudeArguments -join '|') ("--add-dir|$machineDirectory|--model|opus|--effort|medium|--") 'Claude arguments did not terminate before the prompt.'
         }
         finally {
-            $script:Dlss5SelectedAgent = $priorSelected
+            $script:PluriBotSelectedAgent = $priorSelected
         }
 
         $capturePath = Join-Path $root 'claude-arguments.txt'
@@ -2441,7 +2441,7 @@ public static class Dlss5AbandonedMutexFixture
         try {
             $env:DLSS5_TEST_ARGUMENT_CAPTURE = $capturePath
             $exitCode = -1
-            Invoke-Dlss5InteractiveAgent -Agent $agent -PrefixArguments $claudeArguments -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+            Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments $claudeArguments -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
         }
         finally {
             $env:DLSS5_TEST_ARGUMENT_CAPTURE = $priorCapture
@@ -2462,9 +2462,9 @@ public static class Dlss5AbandonedMutexFixture
     }
 
     Invoke-Dlss5Case 'startup reconciles bootstrap trust before updater work' {
-        $body = ${function:Invoke-Dlss5Package}.ToString()
-        $reconciliation = $body.IndexOf('Invoke-Dlss5StartupReconciliation', [StringComparison]::Ordinal)
-        $work = @('Invoke-Dlss5PackageItem', 'Invoke-Dlss5GameSession', 'Invoke-Dlss5Execute', 'Invoke-Dlss5Absorb', 'Invoke-Dlss5Menu') | ForEach-Object { $body.IndexOf($_, [StringComparison]::Ordinal) } | Where-Object { $_ -ge 0 } | Measure-Object -Minimum
+        $body = ${function:Invoke-PluriBotPackage}.ToString()
+        $reconciliation = $body.IndexOf('Invoke-PluriBotStartupReconciliation', [StringComparison]::Ordinal)
+        $work = @('Invoke-PluriBotPackageItem', 'Invoke-PluriBotGameSession', 'Invoke-PluriBotExecute', 'Invoke-PluriBotAbsorb', 'Invoke-PluriBotMenu') | ForEach-Object { $body.IndexOf($_, [StringComparison]::Ordinal) } | Where-Object { $_ -ge 0 } | Measure-Object -Minimum
         Assert-Dlss5True ($reconciliation -ge 0 -and $work.Count -gt 0 -and $work.Minimum -gt $reconciliation) 'Updater work runs before bootstrap trust reconciliation.'
     }
 
@@ -2550,7 +2550,7 @@ public static class Dlss5AbandonedMutexFixture
         Assert-Dlss5True $text.Contains('retain the candidate and report its exact path') 'Failed candidate retention missing.'
         Assert-Dlss5True $text.Contains('Local\DLSS5-ADDER-MACHINE-NOTES') 'Machine mutex name missing.'
         Assert-Dlss5True $text.Contains('hold that mutex across the complete machine-notes read-modify-write') 'Machine lock lifetime missing.'
-        Assert-Dlss5True ([regex]::Replace($(if (Get-Command Get-Dlss5KeyedStoreRules -ErrorAction SilentlyContinue) { Get-Dlss5KeyedStoreRules -Slots @('target', 'machine', 'knowledge') -EngineFilePath 'engine.md' } else { $text }), '\s+', ' ').Contains('Never prompt the user while the bootstrap lock or a notes mutex is held.')) 'Inline notes rules omit the no-prompt-under-lock rule.'
+        Assert-Dlss5True ([regex]::Replace($(if (Get-Command Get-PluriBotKeyedStoreRules -ErrorAction SilentlyContinue) { Get-PluriBotKeyedStoreRules -Slots @('target', 'machine', 'knowledge') -EngineFilePath 'engine.md' } else { $text }), '\s+', ' ').Contains('Never prompt the user while the bootstrap lock or a notes mutex is held.')) 'Inline notes rules omit the no-prompt-under-lock rule.'
     }
 
     Invoke-Dlss5Case 'prompt limits Git to startup preflight' {
@@ -2649,7 +2649,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5True (Test-Path -LiteralPath $fixture.GameNotesPath -PathType Leaf) 'Isolated game notes were not created.'
         Assert-Dlss5True (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -PathType Leaf) 'Isolated machine notes were not created.'
         Assert-Dlss5True (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5_PROJECT_KNOWLEDGE.md') -PathType Leaf) 'Isolated project knowledge was not created.'
-        $gameNotes = Read-Dlss5NotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $gameNotes = Read-PluriBotNotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5True $gameNotes.Contains('game_fingerprint') 'Isolated game fingerprint missing.'
         Assert-Dlss5Equal $gameNotes['target_display.primary.visual_status'] 'passed' 'First-run target display was not retained.'
         $statusDuringAgent = [IO.File]::ReadAllText($statusCapture)
@@ -2826,7 +2826,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5Equal $rules.Contains('safe.directory', [StringComparison]::Ordinal) $false 'Missing-Git diagnosis-only prompt carried the inspection-failure repair rules.'
         Assert-Dlss5True $process.StandardOutput.Contains('?? stray.txt') "Diagnosis-only end-of-session listing did not report the stray file: $($process.StandardOutput)"
         Assert-Dlss5Equal (@(Get-ChildItem -LiteralPath (Join-Path $fixture.MachineDirectory 'snapshots') -File -Force).Count) 0 'Diagnosis-only session left a snapshot behind.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($canonicalPath)) -Right $canonicalBefore) 'Diagnosis-only launch changed the canonical bootstrap.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($canonicalPath)) -Right $canonicalBefore) 'Diagnosis-only launch changed the canonical bootstrap.'
         Assert-Dlss5Equal (Test-Path -LiteralPath ($fixture.Updater + '.bkp')) $false 'Diagnosis-only launch wrote an updater backup.'
         # From v53 the session status is a location record key.
         Assert-Dlss5Equal (Get-Dlss5FixtureLocationRecord $fixture)['session_status'] 'agent_session_ended' 'Diagnosis-only session was held to display validation.'
@@ -2887,7 +2887,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5True $cleanupRules.Contains('git-inspection-failed (Git metadata exists but Git cannot inspect the repository, and no snapshot ID was passed)', [StringComparison]::Ordinal) 'Inspection diagnosis-only cleanup instructions omitted the inspection-failure reason.'
         Assert-Dlss5Equal $rules.Contains('checking PATH and where Git is installed', [StringComparison]::Ordinal) $false 'Inspection diagnosis-only prompt carried the missing-Git repair rules.'
         Assert-Dlss5True $process.StandardOutput.Contains('?? stray.txt') "Inspection diagnosis-only end-of-session listing did not report the stray file: $($process.StandardOutput)"
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($canonicalPath)) -Right $canonicalBefore) 'Inspection diagnosis-only launch changed the canonical bootstrap.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($canonicalPath)) -Right $canonicalBefore) 'Inspection diagnosis-only launch changed the canonical bootstrap.'
         Assert-Dlss5Equal (Test-Path -LiteralPath ($fixture.Updater + '.bkp')) $false 'Inspection diagnosis-only launch wrote an updater backup.'
         Assert-Dlss5Equal (@(Get-ChildItem -LiteralPath $metadata -Force).Count) 0 'Inspection diagnosis-only launch wrote into the Git metadata.'
         Assert-Dlss5Equal (@(Get-ChildItem -LiteralPath (Join-Path $fixture.MachineDirectory 'snapshots') -File -Force).Count) 0 'Inspection diagnosis-only session left a snapshot behind.'
@@ -2922,7 +2922,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $promptText = [IO.File]::ReadAllText($promptCapture, [Text.UTF8Encoding]::new($false, $true))
 
         $storePath = Join-Path $fixture.MachineDirectory 'dlssnr-patcher'
-        Assert-Dlss5True $promptText.Contains("dlssnr_patcher_store: $storePath") 'Generated prompt state omitted the local runtime build store path.'
+        Assert-Dlss5True $promptText.Contains("runtime_build_store: $storePath") 'Generated prompt state omitted the local runtime build store path.'
         # The prompt keeps a stub inside operating rule 3 that names the instruction file and keeps the hard limits inline.
         $ruleStart = $promptText.IndexOf('   - Local runtime build for RTX 20, 30, and 40 GPUs.', [StringComparison]::Ordinal)
         $anchor = $promptText.IndexOf('inspect and validate it before use.', [StringComparison]::Ordinal)
@@ -2939,7 +2939,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
 
         $section = Read-Dlss5CapturedSection -CapturePath $sectionCapture -Name 'local-runtime-build.md'
         Assert-Dlss5True $section.StartsWith('## Local runtime build', [StringComparison]::Ordinal) 'Local runtime build instructions lost their heading.'
-        Assert-Dlss5True $section.Contains('The store is the folder named by dlssnr_patcher_store in the prompt''s state block.', [StringComparison]::Ordinal) 'Local runtime build instructions do not tie the store to the state block.'
+        Assert-Dlss5True $section.Contains('The store is the folder named by runtime_build_store in the prompt''s state block.', [StringComparison]::Ordinal) 'Local runtime build instructions do not tie the store to the state block.'
         Assert-Dlss5True $section.Contains('* Store: the store holds', [StringComparison]::Ordinal) 'Local runtime build instructions lost the store layout rule.'
 
         return [regex]::Replace($section, '\s+', ' ')
@@ -3106,13 +3106,13 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $expectedPayload = ($lines[($begin + 1)..($end - 1)] -join "`r`n").Trim([char]13, [char]10) + "`r`n"
         Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $work 'DLSS5-payload.ps1'), $utf8)) $expectedPayload 'Dumped payload differs from the text between the markers.'
         Assert-Dlss5True ([IO.File]::ReadAllText((Join-Path $work 'INSTRUCTIONS.cleanup-boundary.md'), $utf8).StartsWith('## Automatic cleanup boundary', [StringComparison]::Ordinal)) 'Cleanup instructions were not decoded.'
-        $missionFiles = (Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))).MissionFiles
+        $missionFiles = (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))).MissionFiles
         foreach ($name in $missionFiles.Keys) {
-            Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $work $name))) -Right ([byte[]]$missionFiles[$name])) "Dumped $name differs from its mission file."
+            Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $work $name))) -Right ([byte[]]$missionFiles[$name])) "Dumped $name differs from its mission file."
         }
         Assert-Dlss5Equal @(Get-ChildItem -LiteralPath $work).Count ($missionFiles.Count + 2) 'Payload dump wrote an unexpected number of files.'
         Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $work 'game.txt'))) 'unrelated' 'Payload dump changed an unrelated file.'
-        $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
         Assert-Dlss5True $process.StandardOutput.Contains("DLSS 5 ADDER version $($identity.Version); file on disk SHA-256 $($identity.Sha256), its payload matches the running copy") 'Payload dump did not report the bootstrap identity.'
         Assert-Dlss5True $process.StandardOutput.Contains((Join-Path $work 'DLSS5-payload.ps1')) 'Payload dump did not list the written paths.'
         Assert-Dlss5Equal $process.StandardError.Trim() '' 'Successful payload dump wrote to stderr.'
@@ -3149,13 +3149,13 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-first-run-trust' -StubBody @('exit /b 0')
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture
         Assert-Dlss5Equal $process.ExitCode 4 "First-run launch without a target display did not report pending validation: $($process.StandardError)"
-        $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
-        $machine = Read-Dlss5NotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
         Assert-Dlss5Equal $machine['bootstrap_highest_version_seen'] ([string]$identity.Version) 'First run did not record the executing bootstrap as the highest trusted version.'
         # The whole-file record and the canonical slot hold the published form; the engine record trusts the running engine.
         Assert-Dlss5Equal $machine["bootstrap_checksum.$($identity.Version)"] $identity.PublishedSha256 'First run did not record the executing bootstrap checksum.'
         Assert-Dlss5Equal $machine["bootstrap_engine_checksum.$($identity.Version)"] $identity.EngineSha256 'First run did not record the executing engine checksum.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'))) -Right $identity.PublishedBytes) 'First run did not seed the canonical bootstrap.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'))) -Right $identity.PublishedBytes) 'First run did not seed the canonical bootstrap.'
         # From v53 the engine file holds the same trust records, and the location record holds the session status and display finding.
         $engine = Read-Dlss5FixtureEngineFile $fixture
         Assert-Dlss5Equal $engine["bootstrap_checksum.$($identity.Version)"] $identity.PublishedSha256 'First run did not record the whole-file entry in the engine file.'
@@ -3163,7 +3163,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $record = Get-Dlss5FixtureLocationRecord $fixture
         Assert-Dlss5Equal $record['session_status'] 'display_selection_pending' 'First run did not reach finalization.'
         Assert-Dlss5True ([string]$record['display_check']).StartsWith('pending: ', [StringComparison]::Ordinal) 'First run did not record the pending display finding.'
-        $notes = Read-Dlss5NotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $notes = Read-PluriBotNotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5Equal $notes['status'] '' 'First run wrote an engine value into the agent-only status key.'
     }
 
@@ -3171,7 +3171,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         # live-input: asserts on what this machine's hardware and display probes returned, not a fixture.
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-hardware-probe'
         New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
-        $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
         $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
         $trusted = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### hardware_constraints: user kept`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)$MachineNotesEndMarker`r`n"
         [IO.File]::WriteAllText($machinePath, $trusted, [Text.UTF8Encoding]::new($false))
@@ -3185,7 +3185,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $engine = Read-Dlss5FixtureEngineFile $fixture
         Assert-Dlss5Equal $engine['gpu_probe_status'] ([string]$report.gpu_probe_status) 'The engine file does not match the printed GPU probe status.'
         Assert-Dlss5Equal $engine['gpu'] ([string]$report.gpu) 'The engine file does not match the printed GPU.'
-        $machine = Read-Dlss5NotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
+        $machine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
         Assert-Dlss5Equal $machine['hardware_constraints'] 'user kept' 'Hardware probe replaced user hardware constraints.'
         Assert-Dlss5True (-not $machine.Contains('gpu_probe_status')) 'Hardware probe wrote hardware facts into the machine notes.'
         Assert-Dlss5Equal $machine["bootstrap_checksum.$($identity.Version)"] $identity.Sha256 'Hardware probe lost the trust record.'
@@ -3196,7 +3196,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
         # Pre-seeded trust in both stores and canonical bytes let startup reconciliation pass without writing, so the lock fails the
         # updater's own engine file write, the hardware snapshot that v53 moved out of the machine notes.
-        $identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
         [IO.File]::WriteAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'), $identity.Bytes)
         $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
         $trustLines = "### schema_version: 1`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)"
@@ -3231,7 +3231,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $fixtureNotes['game_fingerprint'] = $fixtureIdentity.Fingerprint
         $fixtureNotes['game_name'] = $fixtureIdentity.FolderName
         Add-Dlss5TargetDisplayFixture -Notes $fixtureNotes -Key 'primary' -Role 'primary'
-        Write-Dlss5NotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        Write-PluriBotNotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
         $null = Set-Dlss5FixtureArmed $fixture
         [void](Invoke-Dlss5Git -Repository $fixture.Game add -- 'DLSS5-ADDER.cmd' 'DLSS5-ADDER.md' 'bin/game.exe')
         [void](Invoke-Dlss5Git -Repository $fixture.Game commit -m 'test: track updater and sidecar')
@@ -3259,7 +3259,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $fixtureNotes['game_name'] = $fixtureIdentity.FolderName
         $fixtureNotes['status'] = 'ready'
         Add-Dlss5TargetDisplayFixture -Notes $fixtureNotes -Key 'primary' -Role 'primary'
-        Write-Dlss5NotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        Write-PluriBotNotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
 
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Environment @{ DLSS5_TEST_GAME_NOTES_PATH = $fixture.GameNotesPath }
         Assert-Dlss5Equal $process.ExitCode 5 'Malformed final notes did not produce finalization exit code 5.'
@@ -3272,7 +3272,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $fixtureNotes['game_fingerprint'] = $fixtureIdentity.Fingerprint
         $fixtureNotes['game_name'] = $fixtureIdentity.FolderName
         Add-Dlss5TargetDisplayFixture -Notes $fixtureNotes -Key 'primary' -Role 'primary'
-        Write-Dlss5NotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        Write-PluriBotNotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
 
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture
         Assert-Dlss5Equal $process.ExitCode 5 'Malformed project knowledge did not produce finalization exit code 5.'
@@ -3300,7 +3300,7 @@ $updated = $text.Replace($endMarker, "### target_display.tv.runtime_status: unve
         }
         Assert-Dlss5Equal $process.ExitCode 5 'Invalid target schema did not produce finalization exit code 5.'
         Assert-Dlss5True (Test-Path -LiteralPath $expectedPath -PathType Leaf) 'Invalid target fixture did not capture its expected bytes.'
-        Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($fixture.GameNotesPath)) -Right ([IO.File]::ReadAllBytes($expectedPath))) 'Finalization rewrote invalid target schema.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.GameNotesPath)) -Right ([IO.File]::ReadAllBytes($expectedPath))) 'Finalization rewrote invalid target schema.'
     }
 
     Invoke-Dlss5Case 'isolated pending display preserves agent exit' {
@@ -3344,11 +3344,11 @@ $updated = $text.Replace($endMarker, "### target_display.tv.runtime_status: unve
         $fixtureNotes['game_fingerprint'] = $legacyFingerprint
         $fixtureNotes['game_name'] = 'Fixture Game'
         Add-Dlss5TargetDisplayFixture -Notes $fixtureNotes -Key 'primary' -Role 'primary'
-        Write-Dlss5NotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        Write-PluriBotNotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
 
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture
         Assert-Dlss5Equal $process.ExitCode 0 "Legacy Steam fingerprint fixture exited nonzero: $($process.StandardError)"
-        $readback = Read-Dlss5NotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
+        $readback = Read-PluriBotNotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5Equal $readback['game_fingerprint'] $stableFingerprint 'Legacy Steam fingerprint was not rewritten to the stable scalar identity.'
     }
 }

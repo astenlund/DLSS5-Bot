@@ -19,9 +19,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $env:LOCALAPPDATA = $LocalAppData
 . $Library -SelfPath $SelfPath
-$token = Enter-Dlss5FolderGuard -Path $Package -Operation $Operation
-if ($HostKind.Length -gt 0) { Update-Dlss5FolderGuardHost $HostKind }
-if ($NoRecord) { Remove-Dlss5GuardRecord $script:Dlss5GuardHolds[$token] }
+$token = Enter-PluriBotFolderGuard -Path $Package -Operation $Operation
+if ($HostKind.Length -gt 0) { Update-PluriBotFolderGuardHost $HostKind }
+if ($NoRecord) { Remove-PluriBotGuardRecord $script:PluriBotGuardHolds[$token] }
 if ($ChildArguments.Length -gt 0) {
     $info = [Diagnostics.ProcessStartInfo]::new('cmd.exe', $ChildArguments)
     $info.UseShellExecute = $false
@@ -39,4 +39,4 @@ if ($ChildArguments.Length -gt 0) {
 [IO.File]::WriteAllText($ReadyPath, [string]$PID, [Text.UTF8Encoding]::new($false))
 $timer = [Diagnostics.Stopwatch]::StartNew()
 while (-not (Test-Path -LiteralPath $ReleasePath) -and $timer.Elapsed.TotalMinutes -lt 10) { Start-Sleep -Milliseconds 50 }
-Exit-Dlss5FolderGuard $token
+Exit-PluriBotFolderGuard $token

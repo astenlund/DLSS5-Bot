@@ -1,6 +1,6 @@
 @@template
 Selected host: {{host}}. Launch model: {{model}}. Requested effort: {{effort}}.
-### DLSS5_NOTIFICATION_SLOT ###
+### PLURI_BOT_NOTIFICATION_SLOT ###
 
 You are running from the self-contained DLSS 5 ADDER bootstrap named:
 
@@ -407,7 +407,7 @@ legacy_transaction_status: {{legacy_transaction_status}}
 orphaned_transaction_markers: {{orphaned_transaction_markers}}
 project_knowledge_path: {{project_knowledge_path}}
 shared_agent_context_path: {{shared_agent_context_path}}
-dlssnr_patcher_store: {{dlssnr_patcher_store}}
+runtime_build_store: {{runtime_build_store}}
 project_knowledge_status: {{project_knowledge_status}}
 probe_status: {{probe_status}}
 gpu_probe_status: {{gpu_probe_status}}

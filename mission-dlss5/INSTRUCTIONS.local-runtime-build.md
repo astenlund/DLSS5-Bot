@@ -1,6 +1,6 @@
 ## Local runtime build
 
-This file extends operating rule 3 (binary acquisition and trust) of the DLSS 5 ADDER operating prompt, and every rule of that prompt still applies. The store is the folder named by dlssnr_patcher_store in the prompt's state block.
+This file extends operating rule 3 (binary acquisition and trust) of the DLSS 5 ADDER operating prompt, and every rule of that prompt still applies. The store is the folder named by runtime_build_store in the prompt's state block.
 
 - Local runtime build for RTX 20, 30, and 40 GPUs. When the selected route needs
   a patched nvngx_dlssnr.dll and the user does not already have one on this

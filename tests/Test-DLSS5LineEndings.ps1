@@ -1,5 +1,5 @@
 # Loaded by the release suite after the engine store cases: the line-ending repair cases added in v54.
-if ($null -eq (Get-Command Repair-Dlss5BootstrapLineEndings -ErrorAction SilentlyContinue)) {
+if ($null -eq (Get-Command Repair-PluriBotBootstrapLineEndings -ErrorAction SilentlyContinue)) {
     $script:Failures.Add('FAIL line-ending cases: the updater under test has no line-ending repair')
     return
 }
@@ -35,7 +35,7 @@ function Assert-Dlss5RefusedAsDamaged {
     $process = Invoke-Dlss5IsolatedLaunch -Fixture $Fixture -Arguments @('check the settings')
     Assert-Dlss5Equal $process.ExitCode 4 "The $Label copy ran: $($process.StandardOutput) $($process.StandardError)"
     Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-ADDER.cmd is damaged') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The $Label copy was not refused as damaged: $($process.StandardOutput) $($process.StandardError)"
-    Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Bytes) "The $Label copy was changed."
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Bytes) "The $Label copy was changed."
 }
 
 Invoke-Dlss5Case 'line endings an LF copy is rewritten to CRLF in place and relaunches itself with its task' {
@@ -50,7 +50,7 @@ Invoke-Dlss5Case 'line endings an LF copy is rewritten to CRLF in place and rela
     Assert-Dlss5True $process.StandardOutput.Contains('starting it again') "The notice did not say the copy starts again: $($process.StandardOutput)"
     Assert-Dlss5True (Test-Path -LiteralPath $capture) 'The relaunched copy did not start the agent session.'
     Assert-Dlss5True ([IO.File]::ReadAllText($capture, [Text.UTF8Encoding]::new($false, $true)).Contains('check the settings')) 'The relaunched session did not carry the task text.'
-    Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $armed) 'The repaired copy is not the exact CRLF package.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $armed) 'The repaired copy is not the exact CRLF package.'
     Assert-Dlss5NoReplacementLeftovers $fixture.Game
     # A later launch of the repaired copy starts directly, with no second repair.
     Remove-Item -LiteralPath $capture
@@ -68,7 +68,7 @@ Invoke-Dlss5Case 'line endings an LF copy launched without arguments relaunches 
     Assert-Dlss5Equal $process.ExitCode 2 "The relaunched copy did not reach the non-interactive no-argument refusal: $($process.StandardOutput) $($process.StandardError)"
     Assert-Dlss5Equal (Get-Dlss5TestOccurrences -Text $process.StandardOutput -Value $script:LineEndingNotice) 1 "The repair was not reported exactly once: $($process.StandardOutput)"
     Assert-Dlss5True (-not $process.StandardError.Contains('handoff')) "The empty argument handoff was refused: $($process.StandardError)"
-    Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $published) 'The repaired copy is not the exact CRLF package.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $published) 'The repaired copy is not the exact CRLF package.'
 }
 
 Invoke-Dlss5Case 'line endings a relaunched repair child that still runs from LF stops instead of repairing again' {
@@ -76,10 +76,10 @@ Invoke-Dlss5Case 'line endings a relaunched repair child that still runs from LF
     $lf = ConvertTo-Dlss5TestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))
     [IO.File]::WriteAllBytes($fixture.Updater, $lf)
     # The marker a repair relaunch sets, on a launch that still runs from LF bytes, as when the file reverted before the child started.
-    $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check the settings') -Environment @{ DLSS5_REEXEC_REPAIR = '1' }
+    $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check the settings') -Environment @{ PLURI_BOT_REEXEC_REPAIR = '1' }
     Assert-Dlss5Equal $process.ExitCode 4 "The repair child did not stop: $($process.StandardOutput) $($process.StandardError)"
     Assert-Dlss5True ($process.StandardError.Contains('The line-ending repair did not hold') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The repair child did not report the failed repair: $($process.StandardOutput) $($process.StandardError)"
-    Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $lf) 'The repair child rewrote the copy.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $lf) 'The repair child rewrote the copy.'
 }
 
 Invoke-Dlss5Case 'line endings mixed endings, a doubled final newline and a BOM stay damage and leave the copy unchanged' {
@@ -117,7 +117,7 @@ function Assert-Dlss5TrackedRepair {
     param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)]$Process)
 
     Assert-Dlss5True ($Process.StandardOutput.Contains($script:LineEndingNotice) -and $Process.StandardOutput.Contains('commit that change')) "The repair of the tracked copy was not reported with its Git advice: $($Process.StandardOutput)"
-    Assert-Dlss5True (Test-Dlss5ByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Fixture.Published) 'The tracked copy is not the exact CRLF package.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Fixture.Published) 'The tracked copy is not the exact CRLF package.'
     $status = @(& git -C $Fixture.Game status --porcelain -- 'DLSS5-ADDER.cmd')
     Assert-Dlss5True ($status.Count -eq 1 -and $status[0] -ceq ' M DLSS5-ADDER.cmd') "Git does not see the repair as a plain modification: $($status -join ' | ')"
 }

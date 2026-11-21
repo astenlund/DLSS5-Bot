@@ -23,10 +23,10 @@ foreach ($cell in $cells) {
     if ($commands.Count -lt 1) { $records.Add([ordered]@{ host = $cell.Host; mode = $cell.Mode; result = 'host not installed' }); continue }
     $command = $commands[0].Source
     $json = '{"mission_id":"probe","rerun":false,"approval_mode":"' + $cell.Mode + '"}'
-    $project = ConvertFrom-Dlss5ProjectConfig -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($json)) -Strict
-    $script:Dlss5ExecutingIdentity = [pscustomobject]@{ Project = $project; Seed = $null; State = $null }
-    $script:Dlss5SelectedAgent = [pscustomobject]@{ Kind = $cell.Host; Command = $command; Model = ''; Effort = 'medium' }
-    $arguments = @(Get-Dlss5AgentPrefixArguments -Agent $command -GameDirectory $scratch -MachineDirectory $scratch) + @($task)
+    $project = ConvertFrom-PluriBotProjectConfig -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($json)) -Strict
+    $script:PluriBotExecutingIdentity = [pscustomobject]@{ Project = $project; Seed = $null; State = $null }
+    $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = $cell.Host; Command = $command; Model = ''; Effort = 'medium' }
+    $arguments = @(Get-PluriBotAgentPrefixArguments -Agent $command -GameDirectory $scratch -MachineDirectory $scratch) + @($task)
     Write-Host ''
     Write-Host ("Cell: {0} {1}" -f $cell.Host, $cell.Mode)
     Write-Host ('Arguments: ' + ($arguments -join ' | '))

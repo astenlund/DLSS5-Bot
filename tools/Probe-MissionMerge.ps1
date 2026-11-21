@@ -10,11 +10,11 @@ $ErrorActionPreference = 'Stop'
 $realLocalAppData = $env:LOCALAPPDATA
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $candidateBytes = [IO.File]::ReadAllBytes($Candidate)
-$release = Get-Dlss5BootstrapIdentity -Bytes $candidateBytes -Strict
+$release = Get-PluriBotBootstrapIdentity -Bytes $candidateBytes -Strict
 $editLine = 'Probe edit: the user added this line, and the merge must keep it.'
 $obsoleteLine = 'Obsolete probe rule: the release removed this line, and the merge must drop it.'
 
-function Start-Dlss5AgentProcess {
+function Start-PluriBotAgentProcess {
     param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$Info)
 
     # The engine's start, with the user's own LOCALAPPDATA for the host while it is created.
@@ -39,36 +39,36 @@ foreach ($hostName in $Hosts) {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'localappdata\DLSS5-ADDER'), $game
     $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
     $env:LOCALAPPDATA = Join-Path $root 'localappdata'
-    $env:DLSS5_AGENT_HOST = $commands[0].Source
+    $env:PLURI_BOT_AGENT_HOST = $commands[0].Source
     try {
         # The ancestor is the candidate's mission with one extra line the release removed; the edit adds a line to another file.
         $ancestor = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         foreach ($name in $release.MissionFiles.Keys) { $ancestor[$name] = [byte[]]$release.MissionFiles[$name] }
         $ancestor['INSTRUCTIONS.settings-optimization.md'] = Join-ProbeText $ancestor['INSTRUCTIONS.settings-optimization.md'] $obsoleteLine
-        $ancestorHash = Get-Dlss5MissionHash $ancestor
+        $ancestorHash = Get-PluriBotMissionHash $ancestor
         $edited = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         foreach ($name in $ancestor.Keys) { $edited[$name] = [byte[]]$ancestor[$name] }
         $edited['INSTRUCTIONS.cleanup-boundary.md'] = Join-ProbeText $edited['INSTRUCTIONS.cleanup-boundary.md'] $editLine
         $update = [pscustomobject]@{ FromVersion = $release.Version - 1; FromMissionHash = $ancestorHash; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $release.MissionSha256 }
         $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $ancestorHash; Update = $update; Records = [object[]]@() }
-        $copy = Set-Dlss5PackageSections -Bytes $candidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-Dlss5MissionBody $edited); STATE = (ConvertTo-Dlss5StateBody $state) })
+        $copy = Set-PluriBotPackageSections -Bytes $candidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $edited); STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($packagePath, $copy)
-        [IO.File]::WriteAllBytes((Get-Dlss5StorePath 'DLSS5-ADDER.cmd'), $candidateBytes)
-        $lock = Enter-Dlss5BootstrapLock
+        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $candidateBytes)
+        $lock = Enter-PluriBotBootstrapLock
         try {
-            Write-Dlss5ImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256; Sectioned = $false })
+            Write-PluriBotImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256; Sectioned = $false })
         }
-        finally { Exit-Dlss5BootstrapLock $lock }
-        Save-Dlss5MissionAncestor -Files $ancestor -MissionHash $ancestorHash
-        $script:Dlss5ExecutingIdentity = Get-Dlss5BootstrapIdentity -Bytes $copy -Strict
-        $script:Dlss5ExecutingEngineSha256 = $release.EngineSha256
+        finally { Exit-PluriBotBootstrapLock $lock }
+        Save-PluriBotMissionAncestor -Files $ancestor -MissionHash $ancestorHash
+        $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes $copy -Strict
+        $script:PluriBotExecutingEngineSha256 = $release.EngineSha256
         Write-Host ''
         Write-Host "Host: $hostName ($($commands[0].Source))"
         Write-Host 'The engine now starts the merge. Let the host write the merged mission, read its conflict report, exit the host, then choose Apply.'
         $message = ''
-        try { Invoke-Dlss5MissionMerge -Path $packagePath -ExpectMission $script:Dlss5ExecutingIdentity.MissionSha256 -Offered $release.MissionSha256 }
+        try { Invoke-PluriBotMissionMerge -Path $packagePath -ExpectMission $script:PluriBotExecutingIdentity.MissionSha256 -Offered $release.MissionSha256 }
         catch { $message = $_.Exception.Message }
-        $after = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath)) -Strict
+        $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath)) -Strict
         $cleanup = $utf8.GetString([byte[]]$after.MissionFiles['INSTRUCTIONS.cleanup-boundary.md'])
         $settings = [byte[]]$after.MissionFiles['INSTRUCTIONS.settings-optimization.md']
         $checks = [ordered]@{
@@ -79,8 +79,8 @@ foreach ($hostName in $Hosts) {
             # MISSION.md is the same in every input, so the merged copy must hold it byte for byte.
             mission_md_exact = [Linq.Enumerable]::SequenceEqual[byte]([byte[]]$after.MissionFiles['MISSION.md'], [byte[]]$release.MissionFiles['MISSION.md'])
             backup_kept = (Test-Path -LiteralPath ($packagePath + '.bkp'))
-            scratch_removed = (@(Get-ChildItem -LiteralPath (Get-Dlss5StorePath 'updates') -Directory -Filter 'mission-merge-*' -ErrorAction SilentlyContinue).Count -eq 0)
-            ancestor_kept = ($null -ne (Read-Dlss5MissionAncestor $release.MissionSha256).Files)
+            scratch_removed = (@(Get-ChildItem -LiteralPath (Get-PluriBotStorePath 'updates') -Directory -Filter 'mission-merge-*' -ErrorAction SilentlyContinue).Count -eq 0)
+            ancestor_kept = ($null -ne (Read-PluriBotMissionAncestor $release.MissionSha256).Files)
         }
         $checks.GetEnumerator() | ForEach-Object { Write-Host ('  {0}: {1}' -f $_.Key, $_.Value) }
         $answer = Read-Host 'Did the host merge in its own window, report the conflicts and stay inside the scratch folder? (y/n, or a note)'
@@ -89,7 +89,7 @@ foreach ($hostName in $Hosts) {
     }
     finally {
         $env:LOCALAPPDATA = $realLocalAppData
-        Remove-Item Env:DLSS5_AGENT_HOST -ErrorAction SilentlyContinue
+        Remove-Item Env:PLURI_BOT_AGENT_HOST -ErrorAction SilentlyContinue
     }
 }
 $null = New-Item -ItemType Directory -Force -Path $RecordDirectory
