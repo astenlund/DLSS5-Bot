@@ -54,7 +54,8 @@ function Get-Dlss5HolderText {
     $local = [datetime]::new($start.Ticks - ($start.Ticks % [TimeSpan]::TicksPerSecond), [DateTimeKind]::Utc).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $hostPart = if ($HostKind.Length -gt 0) { ', host ' + $HostKind } else { '' }
 
-    return "another DLSS5-Bot $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
+    # The refusal names the package by the display name of the mission running here, as the engine does.
+    return "another $(Get-PluriBotDisplayName) $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
 }
 
 function Write-Dlss5TestGuardRecord {

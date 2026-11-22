@@ -665,6 +665,8 @@ Invoke-Dlss5Case 'configure launches apply the approval mode and the account che
         'echo %5 %6>>"%DLSS5_TEST_ARGS_PATH%"'
     )
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5ProjectVariantBytes -ProjectJson '{"mission_id":"dlss5","rerun":true,"approval_mode":"manual"}'))
+    # The variant is no recorded release, so its engine is trusted as a copy edited from one would have it.
+    Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
     [IO.File]::WriteAllText((Join-Path $fixture.MachineDirectory 'machine-config.json'), '{"schema_version":1,"claude":{"account":"person@example.com"}}')
     $argsPath = Join-Path $fixture.StubRoot 'args.txt'

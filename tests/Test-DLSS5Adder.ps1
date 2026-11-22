@@ -11,7 +11,15 @@ $script:CasesRun = 0
 $script:CaseTimes = [System.Collections.Generic.List[object]]::new()
 $script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/test-runs'))
 [IO.Directory]::CreateDirectory($script:ScratchBase) | Out-Null
-$script:ScratchRoot = Join-Path $script:ScratchBase ('dlss5-tests-' + [Guid]::NewGuid().ToString('N'))
+# This machine's notes stay in the old folder until the switchover; the live cases that read them name it.
+$script:RealStore = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER'))
+# In-process cases run against an isolated store whose root holds this run's scratch, so the engine's store-relative guards accept the
+# scratch paths and nothing in-process reaches this machine's store. A launched child gets the same store unless its case names another.
+$script:ScratchRun = Join-Path $script:ScratchBase ('dlss5-tests-' + [Guid]::NewGuid().ToString('N'))
+$env:LOCALAPPDATA = $script:ScratchRun
+$script:ScratchRoot = Join-Path $script:ScratchRun 'Pluri-Bot'
+[IO.Directory]::CreateDirectory($script:ScratchRoot) | Out-Null
+[IO.File]::WriteAllText((Join-Path $script:ScratchRoot 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
 $script:GameBeginMarker = '### === DLSS5_GAME_NOTES_BEGIN ==='
 $script:GameEndMarker = '### === DLSS5_GAME_NOTES_END ==='
 $script:KnownOrder = @('schema_version', 'status')
@@ -185,13 +193,24 @@ function Add-Dlss5TargetDisplayFixture {
     $Notes["$prefix.last_checked"] = '2026-09-01T00:00:00Z'
 }
 
+function New-Dlss5TestStore {
+    param([Parameter(Mandatory=$true)][string]$LocalAppData)
+
+    # An isolated store carries the test-store marker at its root, the only kind of store where the marked candidate writes trust.
+    $store = Join-Path $LocalAppData 'Pluri-Bot'
+    New-Item -ItemType Directory -Force $store | Out-Null
+    [IO.File]::WriteAllText((Join-Path $store 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
+
+    return $store
+}
+
 function Invoke-Dlss5WithLocalAppData {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
         [Parameter(Mandatory=$true)][scriptblock]$Action
     )
 
-    New-Item -ItemType Directory -Force $Path | Out-Null
+    $null = New-Dlss5TestStore $Path
     $prior = $env:LOCALAPPDATA
     try {
         $env:LOCALAPPDATA = $Path
@@ -251,7 +270,9 @@ function New-Dlss5IsolatedLaunchFixture {
     param(
         [Parameter(Mandatory=$true)][string]$Name,
         [string]$GameDirectory = '',
-        [string[]]$StubBody = @()
+        [string[]]$StubBody = @(),
+        # Without a release record the store has verified no release, as on a machine that never installed one.
+        [switch]$NoReleaseRecord
     )
 
     # Agent selection accepts only a claude or codex command name; an explicit Claude model pins the launch arguments independent of the updater default.
@@ -260,10 +281,12 @@ function New-Dlss5IsolatedLaunchFixture {
     $localAppData = Join-Path $root 'localappdata'
     $stubRoot = Join-Path $root 'agent'
     New-Item -ItemType Directory -Force $game, $localAppData, $stubRoot | Out-Null
+    $null = New-Dlss5TestStore $localAppData
     # The DLSS mission's target asks for a game executable within two folder levels; one in a subfolder leaves the top-level fingerprint unchanged.
     if ($GameDirectory.Length -eq 0) { New-Dlss5TargetExecutable $game }
     $updater = Join-Path $game 'DLSS5-Bot.cmd'
     Copy-Item -LiteralPath $UpdaterPath -Destination $updater
+    if (-not $NoReleaseRecord) { Add-Dlss5StoreReleaseRecord -MachineDirectory (Join-Path $localAppData 'Pluri-Bot') -PackagePath $UpdaterPath }
     $stub = Join-Path $stubRoot 'claude.cmd'
     $body = @('@echo off') + $StubBody + @('exit /b %ERRORLEVEL%')
     [IO.File]::WriteAllText($stub, ($body -join "`r`n") + "`r`n", [Text.ASCIIEncoding]::new())
@@ -283,8 +306,29 @@ function New-Dlss5IsolatedLaunchFixture {
 function Get-Dlss5TestEngineTrustLines {
     param([Parameter(Mandatory=$true)]$Identity)
 
-    # Machine-notes lines trusting a package's engine.
-    return "### bootstrap_engine_highest_version_seen: $($Identity.Version)`r`n### bootstrap_engine_checksum.$($Identity.Version): $($Identity.EngineSha256)`r`n"
+    # Engine-file lines trusting a package's engine for its mission.
+    return "### engine_trust.$($Identity.Version): $($Identity.EngineSha256)`r`n### mission_engines.$($Identity.MissionId): $($Identity.Version)`r`n"
+}
+
+function Get-Dlss5TestReleaseTrustLines {
+    param([Parameter(Mandatory=$true)]$Identity)
+
+    # Engine-file lines recording a DLSS package as a verified release.
+    return "### release_trust.$($Identity.Version)-$($Identity.MissionVersion): $($Identity.PublishedSha256)`r`n"
+}
+
+function Add-Dlss5StoreReleaseRecord {
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][string]$PackagePath)
+
+    # Records a DLSS package as a release this machine verified, as the release procedure's install does, keeping the rest of the engine file.
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
+    $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
+    New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
+    $notes = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal) }
+    $notes['schema_version'] = '1'
+    $notes["release_trust.$($identity.Version)-$($identity.MissionVersion)"] = $identity.PublishedSha256
+    $text = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
 
 function Get-Dlss5FixtureLocationRecord {
@@ -325,7 +369,7 @@ function Set-Dlss5FixtureArmed {
     $bytes = [IO.File]::ReadAllBytes($Fixture.Updater)
     $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     if (-not $identity.State.Armed) {
-        $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; Update = $null }
+        $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; OwnRelease = (Get-PluriBotStateOwnRelease $identity.State); Update = $null }
         $bytes = Set-PluriBotPackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($Fixture.Updater, $bytes)
         $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
@@ -644,10 +688,11 @@ try {
         $actual = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
         $expected = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: 17`r`n### bootstrap_checksum.17: $('a' * 64)`r`n### future-key: future`r`n### migration.v17.state: snapshot-ready`r`n### display.tv.alias: TV`r`n### display_topology_evidence: verified`r`n### display.desk.alias: Desk`r`n$MachineNotesEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Machine dynamic records were not serialized at their canonical positions.'
-        # The display records keep their canonical position in the engine file, after the trust records and the hardware facts.
-        $engine = [ordered]@{ 'display.tv.alias' = 'TV'; 'bootstrap_engine_checksum.17' = ('b' * 64); display_topology_evidence = 'verified'; 'bootstrap_checksum.17' = ('a' * 64); schema_version = '1'; 'future-key' = 'future' }
+        # The display records keep their canonical position in the engine file, after the trust records and the hardware facts; the v1 trust
+        # records come first, and the legacy ones a store may still hold keep their place after them.
+        $engine = [ordered]@{ 'display.tv.alias' = 'TV'; 'release_trust.17-1' = ('c' * 64); 'mission_engines.dlss5' = '17'; 'engine_trust.17' = ('d' * 64); 'bootstrap_engine_checksum.17' = ('b' * 64); display_topology_evidence = 'verified'; 'bootstrap_checksum.17' = ('a' * 64); schema_version = '1'; 'future-key' = 'future' }
         $actual = ConvertTo-PluriBotNotesDocument -Notes $engine -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
-        $expected = "$EngineBeginMarker`r`n### schema_version: 1`r`n### bootstrap_checksum.17: $('a' * 64)`r`n### bootstrap_engine_checksum.17: $('b' * 64)`r`n### display_topology_evidence: verified`r`n### display.tv.alias: TV`r`n### future-key: future`r`n$EngineEndMarker`r`n"
+        $expected = "$EngineBeginMarker`r`n### schema_version: 1`r`n### engine_trust.17: $('d' * 64)`r`n### release_trust.17-1: $('c' * 64)`r`n### mission_engines.dlss5: 17`r`n### bootstrap_checksum.17: $('a' * 64)`r`n### bootstrap_engine_checksum.17: $('b' * 64)`r`n### display_topology_evidence: verified`r`n### display.tv.alias: TV`r`n### future-key: future`r`n$EngineEndMarker`r`n"
         Assert-Dlss5Equal $actual $expected 'Engine file dynamic records were not serialized at their canonical positions.'
     }
 
@@ -796,9 +841,9 @@ try {
         $fixture = New-Dlss5TrackedUpdaterFixture 'updater-trusted'
         $localAppData = Join-Path $fixture.Root 'LocalAppData'
         $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
-        $machinePath = Join-Path $localAppData 'Pluri-Bot/DLSS5_MACHINE_NOTES.md'
+        $machinePath = Join-Path $localAppData 'Pluri-Bot/engine/ENGINE.md'
         New-Item -ItemType Directory -Force (Split-Path -Parent $machinePath) | Out-Null
-        $trusted = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)$MachineNotesEndMarker`r`n"
+        $trusted = "$EngineBeginMarker`r`n### schema_version: 1`r`n$(Get-Dlss5TestReleaseTrustLines $identity)$(Get-Dlss5TestEngineTrustLines $identity)$EngineEndMarker`r`n"
         [IO.File]::WriteAllText($machinePath, $trusted, [Text.UTF8Encoding]::new($false))
         $result = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
             Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup
@@ -813,8 +858,7 @@ try {
             $local = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Path))
             $local | Add-Member -NotePropertyName Path -NotePropertyValue $Path
             $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-            $notes['bootstrap_highest_version_seen'] = [string]$local.Version
-            $notes["bootstrap_checksum.$($local.Version)"] = $local.Sha256
+            $notes["release_trust.$($local.Version)-$($local.MissionVersion)"] = $local.Sha256
 
             return Get-PluriBotUpdaterGitGate -Local $local -Trust (Get-PluriBotTrustMap $notes)
         }
@@ -1239,7 +1283,7 @@ try {
     }
 
     Invoke-Dlss5Case 'isolated hardware probe refuses an untrusted bootstrap' {
-        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-hardware-untrusted'
+        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-hardware-untrusted' -NoReleaseRecord
         $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
         $process = Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $fixture.Updater, '--internal-hardware-probe', $fixture.Updater) -InputLines @() -WorkingDirectory $fixture.Game -Environment @{ LOCALAPPDATA = $fixture.LocalAppData }
         Assert-Dlss5Equal $process.ExitCode 4 'An untrusted bootstrap refreshed the hardware probe.'
@@ -1363,7 +1407,7 @@ try {
             $executing = Read-PluriBotInstalledBootstrap -Path $local -GamePath
             if ($null -ne $executing.PSObject.Properties['EngineSha256']) { $script:PluriBotExecutingEngineSha256 = $executing.EngineSha256 }
             $lock = Enter-PluriBotBootstrapLock
-            try { Write-PluriBotImmutableTrust $executing }
+            try { Write-PluriBotReleaseTrust $executing }
             finally { Exit-PluriBotBootstrapLock $lock }
             $canonicalPath = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
             Copy-Item -LiteralPath $local -Destination $canonicalPath
@@ -1442,7 +1486,7 @@ try {
 
     Invoke-Dlss5Case 'current project knowledge parses' {
         # live-input: reads this machine's project knowledge file, not a fixture.
-        $path = Get-PluriBotProjectKnowledgePath
+        $path = Join-Path $script:RealStore 'DLSS5_PROJECT_KNOWLEDGE.md'
         Assert-Dlss5True (Test-Path -LiteralPath $path -PathType Leaf) 'Current shared project knowledge is missing.'
         $notes = Read-PluriBotNotesFile -Path $path -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
         Assert-Dlss5True (-not [string]::IsNullOrWhiteSpace([string]$notes['status'])) 'Shared project knowledge status is empty.'
@@ -1562,10 +1606,10 @@ public static class Dlss5AbandonedMutexFixture
         Assert-Dlss5Equal ([IO.File]::ReadAllText($path)) $original 'Locked machine notes original changed.'
     }
 
-    Invoke-Dlss5Case 'bootstrap trust empty map accepts first identity' {
+    Invoke-Dlss5Case 'release trust empty map accepts a first release' {
         $trust = Get-PluriBotTrustMap -Notes ([ordered]@{})
-        $identity = [pscustomobject]@{ Version = 17; Sha256 = ('a' * 64) }
-        Assert-Dlss5Equal $trust.Maximum 0 'Empty trust map maximum was not zero.'
+        $identity = [pscustomobject]@{ Version = 17; MissionId = 'dlss5'; MissionVersion = 1; Sha256 = ('a' * 64); PublishedSha256 = ('a' * 64) }
+        Assert-Dlss5Equal (Get-PluriBotHighestRelease $trust).Engine 0 'An empty trust map had a highest release.'
         Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'Unrecorded identity was trusted.'
         Assert-PluriBotNewTrust $identity $trust
     }
@@ -1580,55 +1624,113 @@ public static class Dlss5AbandonedMutexFixture
         Assert-Dlss5Equal $caught.Message 'Bootstrap must not have a byte-order mark.' 'The byte-order mark was not rejected by its own guard.'
     }
 
-    Invoke-Dlss5Case 'bootstrap trust higher version accepted as new' {
-        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '16'; 'bootstrap_checksum.16' = ('a' * 64) })
-        $identity = [pscustomobject]@{ Version = 17; Sha256 = ('b' * 64) }
-        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'Unrecorded higher version was already trusted.'
-        Assert-PluriBotNewTrust $identity $trust
-        Assert-Dlss5Equal $trust.Maximum 16 'Stored highest version changed.'
-    }
-
-    Invoke-Dlss5Case 'bootstrap trust matching checksum is trusted' {
-        $checksum = 'c' * 64
-        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = $checksum })
-        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum; PublishedSha256 = $checksum }) $trust) $true 'Matching checksum was not trusted.'
-        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted ([pscustomobject]@{ Version = 17; Sha256 = $checksum.ToUpperInvariant(); PublishedSha256 = $checksum.ToUpperInvariant() }) $trust) $false 'Checksum comparison was not ordinal.'
-    }
-
-    Invoke-Dlss5Case 'bootstrap trust same-version mismatch is a collision' {
-        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
-        Assert-Dlss5Throws { Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 17; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Same-version checksum drift was accepted.'
-    }
-
-    Invoke-Dlss5Case 'bootstrap trust unrecorded older version is rejected' {
-        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64) })
-        Assert-Dlss5Throws { Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 16; Sha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Unrecorded older version was accepted.'
-    }
-
-    Invoke-Dlss5Case 'bootstrap trust rejects inconsistent checksum map' {
-        foreach ($fixture in @(
-            [ordered]@{ 'bootstrap_checksum.17' = ('a' * 64) },
-            [ordered]@{ bootstrap_highest_version_seen = '-1' },
-            [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.-1' = ('a' * 64); 'bootstrap_checksum.17' = ('b' * 64) },
-            [ordered]@{ bootstrap_highest_version_seen = '16'; 'bootstrap_checksum.17' = ('a' * 64) },
-            [ordered]@{ bootstrap_highest_version_seen = '18'; 'bootstrap_checksum.17' = ('a' * 64) },
-            [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.16' = 'bad'; 'bootstrap_checksum.17' = ('a' * 64) }
-        )) {
-            Assert-Dlss5Throws { Get-PluriBotTrustMap -Notes $fixture } ([IO.InvalidDataException]) "Inconsistent checksum map was accepted: $($fixture.Keys -join ',')"
+    Invoke-Dlss5Case 'release trust higher pair accepted as new' {
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'release_trust.16-1' = ('a' * 64); 'engine_trust.16' = ('d' * 64); 'mission_engines.dlss5' = '16' })
+        foreach ($pair in @(@(17, 1), @(16, 2), @(17, 2))) {
+            $identity = [pscustomobject]@{ Version = $pair[0]; MissionId = 'dlss5'; MissionVersion = $pair[1]; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }
+            Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false "Unrecorded pair v$($pair[0])-$($pair[1]) was already trusted."
+            Assert-PluriBotNewTrust $identity $trust
         }
     }
 
-    Invoke-Dlss5Case 'machine notes with invalid UTF-8 reject adoption as trust damage' {
+    Invoke-Dlss5Case 'release trust matching checksum is trusted' {
+        $checksum = 'c' * 64
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'release_trust.17-1' = $checksum })
+        $identity = { param([string]$Sha256, [string]$MissionId = 'dlss5') [pscustomobject]@{ Version = 17; MissionId = $MissionId; MissionVersion = 1; Sha256 = $Sha256; PublishedSha256 = $Sha256 } }
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted (& $identity $checksum) $trust) $true 'Matching checksum was not trusted.'
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted (& $identity $checksum.ToUpperInvariant()) $trust) $false 'Checksum comparison was not ordinal.'
+        # A pair is unique only within its mission, so a package of another mission never matches a DLSS release record.
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted (& $identity $checksum 'hello-world') $trust) $false 'Another mission''s package matched a DLSS release record.'
+    }
+
+    Invoke-Dlss5Case 'release trust same-pair mismatch is a collision' {
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'release_trust.17-1' = ('a' * 64) })
+        Assert-Dlss5Throws { Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 17; MissionId = 'dlss5'; MissionVersion = 1; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }) $trust } ([IO.InvalidDataException]) 'Same-pair checksum drift was accepted.'
+    }
+
+    Invoke-Dlss5Case 'release trust unrecorded lower pair is rejected' {
+        # Lower in either half than this machine records: the engine half against the DLSS engine history, the mission half against the highest release.
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'release_trust.17-3' = ('a' * 64); 'engine_trust.17' = ('d' * 64); 'mission_engines.dlss5' = '17' })
+        foreach ($pair in @(@(16, 4), @(18, 2))) {
+            $identity = [pscustomobject]@{ Version = $pair[0]; MissionId = 'dlss5'; MissionVersion = $pair[1]; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }
+            Assert-Dlss5Throws { Assert-PluriBotNewTrust $identity $trust } ([IO.InvalidDataException]) "Unrecorded lower pair v$($pair[0])-$($pair[1]) was accepted."
+        }
+        Assert-PluriBotNewTrust ([pscustomobject]@{ Version = 18; MissionId = 'dlss5'; MissionVersion = 3; Sha256 = ('b' * 64); PublishedSha256 = ('b' * 64) }) $trust
+    }
+
+    Invoke-Dlss5Case 'trust records reject malformed keys and values' {
+        foreach ($fixture in @(
+            [ordered]@{ 'engine_trust.0' = ('a' * 64) },
+            [ordered]@{ 'engine_trust.17' = 'bad' },
+            [ordered]@{ 'release_trust.17' = ('a' * 64) },
+            [ordered]@{ 'release_trust.17-0' = ('a' * 64) },
+            [ordered]@{ 'release_trust.17-2147483648' = ('a' * 64) },
+            [ordered]@{ 'mission_engines.dlss5' = '3,2' },
+            [ordered]@{ 'mission_engines.dlss5' = '2,2' },
+            [ordered]@{ 'mission_engines.DLSS5' = '2' },
+            [ordered]@{ 'mission_engines.dlss5' = '2,' },
+            [ordered]@{ 'local_engine.abc' = '1' },
+            [ordered]@{ ('local_engine.' + ('a' * 64)) = 'x' }
+        )) {
+            Assert-Dlss5Throws { Get-PluriBotTrustMap -Notes $fixture } ([IO.InvalidDataException]) "Malformed trust records were accepted: $($fixture.Keys -join ',')"
+        }
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'release_trust.17-2147483647' = ('a' * 64); 'mission_engines.hello-world' = '1,5,17'; ('local_engine.' + ('b' * 64)) = '17' })
+        Assert-Dlss5True ($trust.Releases.ContainsKey('17-2147483647') -and $trust.MissionEngines['hello-world'].Count -eq 3 -and $trust.LocalEngines[('b' * 64)] -eq 17) 'Well-formed trust records were not read.'
+    }
+
+    Invoke-Dlss5Case 'engine history is kept per mission' {
+        $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'engine_trust.3' = ('3' * 64); 'engine_trust.5' = ('5' * 64); 'mission_engines.dlss5' = '3'; 'mission_engines.hello-world' = '5' })
+        $identity = { param([int]$Version, [string]$MissionId, [string]$Engine) [pscustomobject]@{ Version = $Version; MissionId = $MissionId; MissionVersion = 1; EngineSha256 = $Engine; Sha256 = ('0' * 64); PublishedSha256 = ('0' * 64); State = (New-PluriBotEmptyState) } }
+        # Another mission's newer engine does not raise the DLSS maximum, so a DLSS engine above the DLSS history is still new for it.
+        Assert-Dlss5Equal (Get-PluriBotEngineAdmission -Identity (& $identity 4 'dlss5' ('4' * 64)) -Trust $trust).Action 'first-use' 'Another mission''s engine history blocked a newer DLSS engine.'
+        Assert-Dlss5Equal (Get-PluriBotEngineAdmission -Identity (& $identity 5 'dlss5' ('5' * 64)) -Trust $trust).Action 'trusted' 'A recorded engine above the DLSS history was not trusted for the DLSS mission.'
+        # At or below a mission's maximum an engine is admitted only when that mission's own history holds it.
+        $refused = Get-PluriBotEngineAdmission -Identity (& $identity 3 'hello-world' ('3' * 64)) -Trust $trust
+        Assert-Dlss5True ($refused.Action -ceq 'refuse' -and $refused.Reason -ceq $script:PluriBotOlderEngineMessage) "An engine another mission recorded lifted the refusal: $($refused.Action) $($refused.Reason)"
+        Assert-Dlss5Equal (Test-PluriBotEngineTrusted (& $identity 3 'hello-world' ('3' * 64)) $trust) $false 'Engine trust ignored the mission history.'
+        Assert-Dlss5Equal (Test-PluriBotEngineTrusted (& $identity 3 'dlss5' ('3' * 64)) $trust) $true 'An engine its own mission recorded was not trusted.'
+        Assert-Dlss5Throws { Get-PluriBotEngineAdmission -Identity (& $identity 3 'dlss5' ('9' * 64)) -Trust $trust } ([IO.InvalidDataException]) 'A different engine at a recorded version was admitted.'
+        # At startup the collision guard flags only a different engine, so a copy its history refuses reaches admission's older-engine remedy.
+        Assert-PluriBotExecutingEngineCollisionFree (& $identity 3 'hello-world' ('3' * 64)) $trust
+        Assert-Dlss5Throws { Assert-PluriBotExecutingEngineCollisionFree (& $identity 3 'hello-world' ('9' * 64)) $trust } ([IO.InvalidDataException]) 'The startup guard missed a different engine at a recorded version.'
+        $older = & $identity 3 'hello-world' ('3' * 64)
+        $decision = $null
+        try { $decision = Get-PluriBotReconciliationDecision -Executing $older -Local $older -Canonical $null -Stage $null -Trust $trust } catch [IO.InvalidDataException] { throw ('The startup decision refused an older engine with another reason: ' + $_.Exception.Message) }
+        Assert-Dlss5Equal (Get-PluriBotEngineAdmission -Identity $older -Trust $trust -Scope $decision.Scope).Reason $script:PluriBotOlderEngineMessage 'The older engine did not get the replacement remedy after the startup decision.'
+    }
+
+    Invoke-Dlss5Case 'legacy trust records are neither read nor changed' {
+        $notes = [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64); bootstrap_engine_highest_version_seen = '17'; 'bootstrap_engine_checksum.17' = ('b' * 64) }
+        $trust = Get-PluriBotTrustMap -Notes $notes
+        Assert-Dlss5True ($trust.EngineEntries.Count -eq 0 -and $trust.Releases.Count -eq 0 -and $trust.MissionEngines.Count -eq 0 -and $trust.LocalEngines.Count -eq 0) 'Legacy trust keys were read as trust.'
+        $identity = [pscustomobject]@{ Version = 17; MissionId = 'dlss5'; MissionVersion = 1; EngineSha256 = ('b' * 64); Sha256 = ('a' * 64); PublishedSha256 = ('a' * 64) }
+        Assert-Dlss5Equal (Test-PluriBotEngineTrusted $identity $trust) $false 'A legacy engine checksum trusted an engine.'
+        Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'A legacy checksum trusted a release.'
+        # A write of other keys keeps them as they are, and one that would change, remove or add a legacy key is refused.
+        $copy = { $result = [ordered]@{}; foreach ($key in $notes.Keys) { $result[$key] = $notes[$key] }; return $result }
+        $kept = & $copy
+        $kept['engine_trust.18'] = ('c' * 64)
+        Assert-PluriBotLegacyTrustKept -Current $notes -Proposed $kept -Label 'Test'
+        $changed = & $copy
+        $changed['bootstrap_checksum.17'] = ('f' * 64)
+        $removed = & $copy
+        $removed.Remove('bootstrap_engine_checksum.17')
+        $added = & $copy
+        $added['bootstrap_checksum.18'] = ('e' * 64)
+        foreach ($proposed in @($changed, $removed, $added)) { Assert-Dlss5Throws { Assert-PluriBotLegacyTrustKept -Current $notes -Proposed $proposed -Label 'Test' } ([IO.InvalidDataException]) 'A legacy trust record was changed.' }
+    }
+
+    Invoke-Dlss5Case 'an engine file with invalid UTF-8 rejects adoption as trust damage' {
         $root = Join-Path $script:ScratchRoot 'trust-invalid-utf8'
         $game = Join-Path $root 'Game'
         $localAppData = Join-Path $root 'LocalAppData'
-        $machinePath = Join-Path $localAppData 'Pluri-Bot/DLSS5_MACHINE_NOTES.md'
+        $machinePath = Join-Path $localAppData 'Pluri-Bot/engine/ENGINE.md'
         New-Item -ItemType Directory -Force $game, (Split-Path -Parent $machinePath) | Out-Null
         $target = Join-Path $game 'DLSS5-Bot.cmd'
-        $candidate = Join-Path (Split-Path -Parent $machinePath) 'DLSS5-Bot.candidate.cmd'
+        $candidate = Join-Path $localAppData 'Pluri-Bot/DLSS5-Bot.candidate.cmd'
         [IO.File]::Copy($UpdaterPath, $target)
         [IO.File]::Copy($UpdaterPath, $candidate)
-        $valid = [Text.Encoding]::ASCII.GetBytes("$MachineNotesBeginMarker`r`n### schema_version: 1`r`n$MachineNotesEndMarker`r`n")
+        $valid = [Text.Encoding]::ASCII.GetBytes("$EngineBeginMarker`r`n### schema_version: 1`r`n$EngineEndMarker`r`n")
         [IO.File]::WriteAllBytes($machinePath, [byte[]](0xFF) + $valid)
         $hash = (Get-FileHash -LiteralPath $UpdaterPath -Algorithm SHA256).Hash.ToLowerInvariant()
         $errors = [IO.StringWriter]::new()
@@ -1636,23 +1738,16 @@ public static class Dlss5AbandonedMutexFixture
         try {
             [Console]::SetError($errors)
             $exitCode = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
-                Assert-Dlss5Throws { Read-PluriBotTrustState } ([IO.InvalidDataException]) 'Invalid UTF-8 machine notes did not raise InvalidDataException.'
+                Assert-Dlss5Throws { Read-PluriBotTrustState } ([IO.InvalidDataException]) 'An engine file with invalid UTF-8 did not raise InvalidDataException.'
                 Invoke-PluriBotBootstrapAdoption -CandidatePath $candidate -TargetPath $target -ExpectedHash $hash
             }
         }
         finally {
             [Console]::SetError($priorError)
         }
-        Assert-Dlss5Equal $exitCode 6 'Invalid UTF-8 machine notes did not reject adoption as trust damage.'
+        Assert-Dlss5Equal $exitCode 6 'An engine file with invalid UTF-8 did not reject adoption as trust damage.'
         Assert-Dlss5True $errors.ToString().Contains("Notes file is not valid UTF-8: $([IO.Path]::GetFullPath($machinePath))") "Adoption was rejected for another reason: $errors"
-        Assert-Dlss5Equal ([IO.File]::ReadAllBytes($machinePath).Length) ($valid.Length + 1) 'Rejected machine notes were changed.'
-    }
-
-    Invoke-Dlss5Case 'bootstrap checksums coexist' {
-        $notes = [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.16' = ('a' * 64); 'bootstrap_checksum.17' = ('b' * 64) }
-        $text = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker '### === DLSS5_MACHINE_NOTES_BEGIN ===' -EndMarker '### === DLSS5_MACHINE_NOTES_END ===' -KnownOrder @('bootstrap_highest_version_seen')
-        Assert-Dlss5True $text.Contains("### bootstrap_checksum.16: $('a' * 64)") 'Version 16 checksum was lost.'
-        Assert-Dlss5True $text.Contains("### bootstrap_checksum.17: $('b' * 64)") 'Version 17 checksum was lost.'
+        Assert-Dlss5Equal ([IO.File]::ReadAllBytes($machinePath).Length) ($valid.Length + 1) 'The rejected engine file was changed.'
     }
 
     Invoke-Dlss5Case 'display native sizes' {
@@ -2664,7 +2759,10 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5True $instruction.Contains('--internal-watch-update') 'Batch agent did not receive the update watcher command in its instruction argument.'
 
         Assert-Dlss5True (Test-Path -LiteralPath $fixture.GameNotesPath -PathType Leaf) 'Isolated game notes were not created.'
-        Assert-Dlss5True (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -PathType Leaf) 'Isolated machine notes were not created.'
+        # A session that declares the machine store creates its notes when they are absent; they hold no trust in v1.
+        $machine = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
+        Assert-Dlss5True (Test-Path -LiteralPath $machine -PathType Leaf) 'Isolated machine notes were not created.'
+        Assert-Dlss5Equal @((Read-PluriBotNotesFile -Path $machine -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker).Keys | Where-Object { ([string]$_).StartsWith('bootstrap_', [StringComparison]::Ordinal) -or ([string]$_).Contains('_trust.') }).Count 0 'The created machine notes hold trust.'
         Assert-Dlss5True (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5_PROJECT_KNOWLEDGE.md') -PathType Leaf) 'Isolated project knowledge was not created.'
         $gameNotes = Read-PluriBotNotesFile -Path $fixture.GameNotesPath -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker
         Assert-Dlss5True $gameNotes.Contains('game_fingerprint') 'Isolated game fingerprint missing.'
@@ -2850,7 +2948,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
     }
 
     Invoke-Dlss5Case 'isolated diagnosis-only launch refuses an untrusted bootstrap' {
-        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-diagnosis-untrusted' -StubBody @('echo started>"%DLSS5_TEST_STARTED_PATH%"')
+        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-diagnosis-untrusted' -NoReleaseRecord -StubBody @('echo started>"%DLSS5_TEST_STARTED_PATH%"')
         New-Item -ItemType Directory -Force (Join-Path $fixture.Game '.git') | Out-Null
         $started = Join-Path $fixture.StubRoot 'started.txt'
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Environment @{ PATH = (Get-Dlss5PathWithoutGit); DLSS5_TEST_STARTED_PATH = $started }
@@ -3162,21 +3260,23 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $localAppData 'Pluri-Bot')) $false 'Payload dump touched the machine directory.'
     }
 
-    Invoke-Dlss5Case 'isolated first run records executing bootstrap trust' {
+    Invoke-Dlss5Case 'isolated first run of a recorded release records its engine and seeds the slot' {
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-first-run-trust' -StubBody @('exit /b 0')
         $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture
         Assert-Dlss5Equal $process.ExitCode 4 "First-run launch without a target display did not report pending validation: $($process.StandardError)"
         $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
-        $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-        Assert-Dlss5Equal $machine['bootstrap_highest_version_seen'] ([string]$identity.Version) 'First run did not record the executing bootstrap as the highest trusted version.'
-        # The whole-file record and the canonical slot hold the published form; the engine record trusts the running engine.
-        Assert-Dlss5Equal $machine["bootstrap_checksum.$($identity.Version)"] $identity.PublishedSha256 'First run did not record the executing bootstrap checksum.'
-        Assert-Dlss5Equal $machine["bootstrap_engine_checksum.$($identity.Version)"] $identity.EngineSha256 'First run did not record the executing engine checksum.'
-        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) -Right $identity.PublishedBytes) 'First run did not seed the canonical bootstrap.'
-        # From v53 the engine file holds the same trust records, and the location record holds the session status and display finding.
+        # The engine record and the DLSS history entry derive from the release record the store holds, and the slot takes the published form.
         $engine = Read-Dlss5FixtureEngineFile $fixture
-        Assert-Dlss5Equal $engine["bootstrap_checksum.$($identity.Version)"] $identity.PublishedSha256 'First run did not record the whole-file entry in the engine file.'
-        Assert-Dlss5Equal $engine["bootstrap_engine_checksum.$($identity.Version)"] $identity.EngineSha256 'First run did not record the engine entry in the engine file.'
+        Assert-Dlss5Equal $engine["engine_trust.$($identity.Version)"] $identity.EngineSha256 'First run did not record the executing engine.'
+        Assert-Dlss5Equal $engine['mission_engines.dlss5'] ([string]$identity.Version) 'First run did not add the engine to the DLSS mission''s history.'
+        Assert-Dlss5Equal $engine["release_trust.$($identity.Version)-$($identity.MissionVersion)"] $identity.PublishedSha256 'First run changed the release record.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) -Right $identity.PublishedBytes) 'First run did not seed the canonical bootstrap.'
+        # A v1 engine writes no trust into the machine notes.
+        $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
+        if (Test-Path -LiteralPath $machinePath) {
+            $machine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
+            Assert-Dlss5Equal @($machine.Keys | Where-Object { ([string]$_).StartsWith('bootstrap_', [StringComparison]::Ordinal) -or ([string]$_).Contains('_trust.') }).Count 0 'First run wrote trust into the machine notes.'
+        }
         $record = Get-Dlss5FixtureLocationRecord $fixture
         Assert-Dlss5Equal $record['session_status'] 'display_selection_pending' 'First run did not reach finalization.'
         Assert-Dlss5True ([string]$record['display_check']).StartsWith('pending: ', [StringComparison]::Ordinal) 'First run did not record the pending display finding.'
@@ -3184,40 +3284,55 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5Equal $notes['status'] '' 'First run wrote an engine value into the agent-only status key.'
     }
 
+    Invoke-Dlss5Case 'isolated first run without a release record asks before trusting its engine and fills no slot' {
+        # A package this machine has verified as no release, such as a locally assembled draft, is asked about; unasked, nothing is trusted.
+        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-first-run-draft' -NoReleaseRecord
+        $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
+        Assert-Dlss5Equal $process.ExitCode 4 'A package without a release record ran with its engine untrusted.'
+        Assert-Dlss5True $process.StandardError.Contains('Trusting this package''s engine was declined') "The draft was refused for another reason: $($process.StandardError)"
+        Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd')) $false 'A package without a release record filled the canonical slot.'
+        $enginePath = Join-Path $fixture.MachineDirectory 'engine\ENGINE.md'
+        if (Test-Path -LiteralPath $enginePath) {
+            $trust = Get-PluriBotTrustMap (Read-PluriBotNotesFile -Path $enginePath -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker)
+            Assert-Dlss5True ($trust.EngineEntries.Count -eq 0 -and $trust.Releases.Count -eq 0 -and $trust.MissionEngines.Count -eq 0) 'An unasked first launch wrote trust.'
+        }
+    }
+
     Invoke-Dlss5Case 'isolated hardware probe refreshes trusted machine notes' {
         # live-input: asserts on what this machine's hardware and display probes returned, not a fixture.
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-hardware-probe'
-        New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $fixture.MachineDirectory 'engine') | Out-Null
         $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        [IO.File]::WriteAllText((Join-Path $fixture.MachineDirectory 'engine\ENGINE.md'), "$EngineBeginMarker`r`n### schema_version: 1`r`n$(Get-Dlss5TestReleaseTrustLines $identity)$(Get-Dlss5TestEngineTrustLines $identity)$EngineEndMarker`r`n", [Text.UTF8Encoding]::new($false))
+        # The machine notes keep their mission memory, and a legacy trust record a store still holds stays as it is.
         $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
-        $trusted = "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### hardware_constraints: user kept`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)$MachineNotesEndMarker`r`n"
-        [IO.File]::WriteAllText($machinePath, $trusted, [Text.UTF8Encoding]::new($false))
+        $legacy = "### bootstrap_highest_version_seen: 67`r`n### bootstrap_checksum.67: $('a' * 64)`r`n"
+        [IO.File]::WriteAllText($machinePath, "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### hardware_constraints: user kept`r`n$legacy$MachineNotesEndMarker`r`n", [Text.UTF8Encoding]::new($false))
         $process = Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $fixture.Updater, '--internal-hardware-probe', $fixture.Updater) -InputLines @() -WorkingDirectory $fixture.Game -Environment @{ LOCALAPPDATA = $fixture.LocalAppData }
         Assert-Dlss5Equal $process.ExitCode 0 "Trusted hardware probe failed: $($process.StandardError)"
         $lines = @($process.StandardOutput.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries))
         Assert-Dlss5Equal $lines.Count 1 'Hardware probe did not print exactly one line.'
         $report = $lines[0] | ConvertFrom-Json
         Assert-Dlss5True @('verified', 'not-found', 'failed').Contains([string]$report.gpu_probe_status) 'Hardware probe report carries an invalid GPU probe status.'
-        # From v53 the probe refreshes the engine file, and the machine notes keep their mission memory and trust records.
+        # The probe refreshes the engine file and keeps its trust records.
         $engine = Read-Dlss5FixtureEngineFile $fixture
         Assert-Dlss5Equal $engine['gpu_probe_status'] ([string]$report.gpu_probe_status) 'The engine file does not match the printed GPU probe status.'
         Assert-Dlss5Equal $engine['gpu'] ([string]$report.gpu) 'The engine file does not match the printed GPU.'
+        Assert-Dlss5Equal $engine["engine_trust.$($identity.Version)"] $identity.EngineSha256 'Hardware probe lost the engine trust record.'
         $machine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
         Assert-Dlss5Equal $machine['hardware_constraints'] 'user kept' 'Hardware probe replaced user hardware constraints.'
         Assert-Dlss5True (-not $machine.Contains('gpu_probe_status')) 'Hardware probe wrote hardware facts into the machine notes.'
-        Assert-Dlss5Equal $machine["bootstrap_checksum.$($identity.Version)"] $identity.Sha256 'Hardware probe lost the trust record.'
+        Assert-Dlss5Equal $machine['bootstrap_checksum.67'] ('a' * 64) 'Hardware probe changed a legacy trust record the machine notes held.'
     }
 
     Invoke-Dlss5Case 'isolated updater failure reports retained candidate' {
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-updater-failure'
         New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
-        # Pre-seeded trust in both stores and canonical bytes let startup reconciliation pass without writing, so the lock fails the
-        # updater's own engine file write, the hardware snapshot that v53 moved out of the machine notes.
+        # Pre-seeded trust records and canonical bytes let startup reconciliation pass without writing, so the lock fails the updater's own
+        # engine file write, the hardware snapshot.
         $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
         [IO.File]::WriteAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'), $identity.Bytes)
-        $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
-        $trustLines = "### schema_version: 1`r`n### bootstrap_highest_version_seen: $($identity.Version)`r`n### bootstrap_checksum.$($identity.Version): $($identity.Sha256)`r`n$(Get-Dlss5TestEngineTrustLines $identity)"
-        [IO.File]::WriteAllText($machinePath, "$MachineNotesBeginMarker`r`n$trustLines$MachineNotesEndMarker`r`n", [Text.UTF8Encoding]::new($false))
+        $trustLines = "### schema_version: 1`r`n$(Get-Dlss5TestReleaseTrustLines $identity)$(Get-Dlss5TestEngineTrustLines $identity)"
         $engineDirectory = Join-Path $fixture.MachineDirectory 'engine'
         New-Item -ItemType Directory -Force $engineDirectory | Out-Null
         $enginePath = Join-Path $engineDirectory 'ENGINE.md'
@@ -3350,26 +3465,6 @@ $updated = $text.Replace($endMarker, "### target_display.tv.runtime_status: unve
         Assert-Dlss5Equal (Get-Dlss5FixtureLocationRecord $fixture)['session_status'] 'display_selection_pending' 'Missing target display was not recorded as pending.'
     }
 
-    Invoke-Dlss5Case 'isolated startup failure reports retained candidate' {
-        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-startup-failure'
-        New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
-        $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
-        [IO.File]::WriteAllText($machinePath, "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n$MachineNotesEndMarker`r`n", [Text.UTF8Encoding]::new($false))
-        $lock = [IO.File]::Open($machinePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-        try {
-            $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture
-        }
-        finally {
-            $lock.Dispose()
-        }
-
-        Assert-Dlss5Equal $process.ExitCode 4 'Startup write failure did not produce exit code 4.'
-        $combinedOutput = $process.StandardOutput + $process.StandardError
-        $retained = @(Get-ChildItem -LiteralPath $fixture.MachineDirectory -Filter '.DLSS5_MACHINE_NOTES.md.candidate-*' -File)
-        Assert-Dlss5Equal $retained.Count 1 'Startup failure did not retain exactly one failed machine-notes candidate.'
-        Assert-Dlss5True $combinedOutput.Contains($retained[0].FullName) 'Startup failure did not report the exact retained candidate path.'
-    }
-
     Invoke-Dlss5Case 'isolated legacy Steam fingerprint is rewritten' {
         $steamApps = Join-Path $script:ScratchRoot 'isolated-legacy-steam-fingerprint/steamapps'
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-legacy-steam-fingerprint' -GameDirectory (Join-Path $steamApps 'common/Fixture Game')
@@ -3395,7 +3490,7 @@ finally {
     if ($null -ne $script:Library -and (Test-Path -LiteralPath $script:Library.Path)) {
         Remove-Item -LiteralPath $script:Library.Path -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $script:ScratchRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $script:ScratchRun -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 foreach ($slow in @($script:CaseTimes | Sort-Object Milliseconds -Descending | Select-Object -First 15)) { Write-Host "SLOW $($slow.Milliseconds) ms $($slow.Name)" }

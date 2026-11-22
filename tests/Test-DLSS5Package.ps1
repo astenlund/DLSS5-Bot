@@ -19,9 +19,9 @@ function ConvertTo-Dlss5PackageBytes {
 }
 
 function New-Dlss5StateLines {
-    param([bool]$Armed = $false, [bool]$MissionEdited = $false, $ReplacedMissionHash = $null, $Update = $null)
+    param([bool]$Armed = $false, [bool]$MissionEdited = $false, $ReplacedMissionHash = $null, $Update = $null, $OwnRelease = $null)
 
-    return ConvertTo-PluriBotStateBody ([pscustomobject]@{ Empty = $false; Armed = $Armed; MissionEdited = $MissionEdited; ReplacedMissionHash = $ReplacedMissionHash; Update = $Update })
+    return ConvertTo-PluriBotStateBody ([pscustomobject]@{ Empty = $false; Armed = $Armed; MissionEdited = $MissionEdited; ReplacedMissionHash = $ReplacedMissionHash; OwnRelease = $OwnRelease; Update = $Update })
 }
 
 function New-Dlss5PackageVariant {
@@ -41,25 +41,50 @@ function New-Dlss5PackageVariant {
 }
 
 function New-Dlss5TrustFixture {
-    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{})
+    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null)
 
+    # Engine-file trust records. A release record's key is a pair, or an engine version that stands for that version with the candidate's
+    # mission version. Without -History, each engine record joins the DLSS mission's history, as a verified DLSS copy's admission adds it.
+    if ($null -eq $Notes) {
+        $Notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        $Notes['schema_version'] = '1'
+    }
+    foreach ($key in $Whole.Keys) {
+        $pair = if ([string]$key -match '-') { [string]$key } else { [string]$key + '-' + [string]$script:CandidateIdentity.MissionVersion }
+        $Notes["release_trust.$pair"] = $Whole[$key]
+    }
+    foreach ($version in $Engine.Keys) { $Notes["engine_trust.$version"] = $Engine[$version] }
+    if ($null -eq $History) { $History = $(if ($Engine.Count -gt 0) { @{ 'dlss5' = @($Engine.Keys) } } else { @{} }) }
+    foreach ($mission in $History.Keys) {
+        $versions = @($History[$mission])
+        if ($Notes.Contains("mission_engines.$mission")) { $versions += @(([string]$Notes["mission_engines.$mission"]).Split(',')) }
+        $Notes["mission_engines.$mission"] = [string]::Join(',', @($versions | ForEach-Object { [int]$_ } | Sort-Object -Unique))
+    }
+
+    return [pscustomobject]@{ Notes = $Notes; Trust = Get-PluriBotTrustMap $Notes }
+}
+
+function New-Dlss5LegacyMachineNotes {
+    # Machine notes as a legacy engine left them, holding a legacy trust record a v1 engine neither reads nor changes.
     $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
     $notes['schema_version'] = '1'
-    if ($Whole.Count -gt 0) { $notes['bootstrap_highest_version_seen'] = [string](($Whole.Keys | Measure-Object -Maximum).Maximum) }
-    foreach ($version in $Whole.Keys) { $notes["bootstrap_checksum.$version"] = $Whole[$version] }
-    if ($Engine.Count -gt 0) { $notes['bootstrap_engine_highest_version_seen'] = [string](($Engine.Keys | Measure-Object -Maximum).Maximum) }
-    foreach ($version in $Engine.Keys) { $notes["bootstrap_engine_checksum.$version"] = $Engine[$version] }
+    $notes['bootstrap_highest_version_seen'] = '52'
+    $notes['bootstrap_checksum.52'] = 'a' * 64
 
-    return [pscustomobject]@{ Notes = $notes; Trust = Get-PluriBotTrustMap $notes }
+    return $notes
 }
 
 function Write-Dlss5MachineTrustFixture {
-    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{})
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null)
 
-    New-Item -ItemType Directory -Force $MachineDirectory | Out-Null
-    $fixture = New-Dlss5TrustFixture -Whole $Whole -Engine $Engine
-    $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
-    [IO.File]::WriteAllText((Join-Path $MachineDirectory 'DLSS5_MACHINE_NOTES.md'), $text, [Text.UTF8Encoding]::new($false))
+    # Adds the records to the store's engine file, keeping what it already holds, in a store that carries the test-store marker.
+    New-Item -ItemType Directory -Force (Join-Path $MachineDirectory 'engine') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $MachineDirectory 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
+    $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
+    $existing = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { $null }
+    $fixture = New-Dlss5TrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing
+    $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
 
 function Get-Dlss5LaunchStatus {
@@ -187,13 +212,9 @@ function Write-Dlss5StageFixture {
     $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $identity.Version; sha256 = $identity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
     if ($Untrusted) { return $identity }
-    $machinePath = Join-Path $MachineDirectory 'DLSS5_MACHINE_NOTES.md'
-    $notes = if (Test-Path -LiteralPath $machinePath) { Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker } else { [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal) }
-    if (-not $notes.Contains('schema_version')) { $notes['schema_version'] = '1' }
-    $notes['bootstrap_checksum.' + $identity.Version] = $identity.Sha256
-    $highest = if ($notes.Contains('bootstrap_highest_version_seen')) { [int]$notes['bootstrap_highest_version_seen'] } else { 0 }
-    $notes['bootstrap_highest_version_seen'] = [string][Math]::Max($highest, [int]$identity.Version)
-    [IO.File]::WriteAllText($machinePath, (ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder), [Text.UTF8Encoding]::new($false))
+    # A legacy file, another mission's package or one without a mission version has no pair, so it gets no release record.
+    if ($LegacyVersion -gt 0 -or $null -eq (Get-PluriBotPairKey $identity)) { return $identity }
+    Write-Dlss5MachineTrustFixture -MachineDirectory $MachineDirectory -Whole @{ ([string]$identity.Version + '-' + [string]$identity.MissionVersion) = $identity.Sha256 } -History @{}
 
     return $identity
 }
@@ -475,22 +496,6 @@ Invoke-Dlss5Case 'package prompt rendering is single pass and keeps task text in
     Assert-Dlss5True $game.Modes['diagnosis:git-unavailable']['request'].Contains('{{task_text}}') 'The diagnosis mode cannot carry a task.'
 }
 
-Invoke-Dlss5Case 'package trust maps keep engine entries apart from v49 keys' {
-    $fixture = New-Dlss5TrustFixture -Whole @{ 49 = ('a' * 64) } -Engine @{ $script:CandidateVersion = ('b' * 64) }
-    Assert-Dlss5Equal $fixture.Trust.Maximum 49 'Engine entries changed the whole-file maximum.'
-    Assert-Dlss5Equal $fixture.Trust.EngineMaximum $script:CandidateVersion 'The engine maximum was not read.'
-    $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-    $notes['bootstrap_engine_checksum.x'] = 'b' * 64
-    Assert-Dlss5Throws { $null = Get-PluriBotTrustMap $notes } ([IO.InvalidDataException]) 'A malformed engine key was accepted.'
-    $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-    $notes['bootstrap_engine_checksum.' + $script:CandidateVersion] = 'b' * 64
-    $notes['bootstrap_engine_highest_version_seen'] = [string]$script:LaterVersion
-    Assert-Dlss5Throws { $null = Get-PluriBotTrustMap $notes } ([IO.InvalidDataException]) 'An engine maximum disagreeing with its map was accepted.'
-    $legacyView = [Collections.Generic.List[string]]::new()
-    foreach ($key in $fixture.Notes.Keys) { if ([string]$key -like 'bootstrap_checksum.*') { $legacyView.Add([string]$key) } }
-    Assert-Dlss5Equal ($legacyView -join ',') 'bootstrap_checksum.49' 'An engine key matches the v49 checksum prefix.'
-}
-
 Invoke-Dlss5Case 'package engine admission follows its order' {
     $identity = $script:CandidateIdentity
     $version = [int]$identity.Version
@@ -508,25 +513,39 @@ Invoke-Dlss5Case 'package engine admission follows its order' {
     Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture -Whole @{ $version = $identity.PublishedSha256 }) 'derive' $null $identity) 'derive' 'The stage did not supply the entry.'
     Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture)) 'first-use' 'A fresh machine did not trust on first use.'
     Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture) 'derive') 'refuse' 'The derive scope trusted on first use.'
-    Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture -Whole @{ ($version + 1) = ('c' * 64) })) 'refuse' 'A version below the whole-file maximum was trusted on first use.'
+    # A release recorded at a higher engine does not refuse an engine its mission's history does not hold.
+    Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture -Whole @{ ($version + 1) = ('c' * 64) })) 'first-use' 'A higher release refused an engine its mission''s history does not hold.'
     Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture -Whole @{ $version = ('c' * 64) })) 'refuse' 'A version with a mismatched whole-file entry was trusted on first use.'
-    # Below the whole-file maximum with no entry of its own, every scope gives the remedy that can work: replace the package.
+    # Below its mission's engine maximum and outside its history, every scope gives the remedy that can work: replace the package.
     foreach ($scope in @('full', 'derive', 'executing-only')) {
-        $reason = (Get-PluriBotEngineAdmission -Identity $identity -Trust (New-Dlss5TrustFixture -Whole @{ ($version + 1) = ('c' * 64) }).Trust -Scope $scope).Reason
+        $reason = (Get-PluriBotEngineAdmission -Identity $identity -Trust (New-Dlss5TrustFixture -Engine @{ ($version + 1) = ('c' * 64) }).Trust -Scope $scope).Reason
         Assert-Dlss5True $reason.Contains('older than this machine''s trust records') "An older package was given another remedy in the $scope scope: $reason"
     }
 }
 
-Invoke-Dlss5Case 'package machine notes rewrite keeps engine entries' {
+Invoke-Dlss5Case 'package trust-holding writes keep every trust record' {
     $root = Join-Path $script:ScratchRoot 'package-notes-engine'
     Invoke-Dlss5WithLocalAppData -Path $root -Action {
-        Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Engine @{ $script:CandidateVersion = ('b' * 64) }
-        $path = Get-PluriBotStorePath 'DLSS5_MACHINE_NOTES.md'
-        $notes = Read-PluriBotNotesFile -Path $path -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-        $notes.Remove('bootstrap_engine_checksum.' + $script:CandidateVersion)
-        $notes['bootstrap_engine_highest_version_seen'] = '0'
+        Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = ('a' * 64) } -Engine @{ $script:CandidateVersion = ('b' * 64) }
         $lock = Enter-PluriBotBootstrapLock
-        try { Assert-Dlss5Throws { Write-PluriBotNotesFileAtomically -Path $path -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder } ([IO.InvalidDataException]) 'A machine-notes rewrite dropped an engine entry.' }
+        try {
+            # An engine file write that would drop or change a record, or shrink a mission's history, is refused.
+            foreach ($change in @(
+                { param($notes) $notes.Remove('engine_trust.' + $script:CandidateVersion) },
+                { param($notes) $notes['release_trust.' + $script:CandidateVersion + '-' + $script:CandidateIdentity.MissionVersion] = ('c' * 64) },
+                { param($notes) $notes.Remove('mission_engines.dlss5') }
+            )) {
+                $current = Read-PluriBotEngineFile
+                & $change $current.Notes
+                Assert-Dlss5Throws { Write-PluriBotEngineFileNotes -Notes $current.Notes -Current (Read-PluriBotEngineFile) } ([IO.InvalidDataException]) 'An engine file rewrite lost a trust record.'
+            }
+            # The machine notes hold no v1 trust, and a rewrite of them keeps a legacy record as it is.
+            $path = Get-PluriBotStorePath 'DLSS5_MACHINE_NOTES.md'
+            [IO.File]::WriteAllText($path, "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: 67`r`n### bootstrap_checksum.67: $('a' * 64)`r`n$MachineNotesEndMarker`r`n", [Text.UTF8Encoding]::new($false))
+            $notes = Read-PluriBotNotesFile -Path $path -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
+            $notes.Remove('bootstrap_checksum.67')
+            Assert-Dlss5Throws { Write-PluriBotNotesFileAtomically -Path $path -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder } ([IO.InvalidDataException]) 'A machine-notes rewrite dropped a legacy trust record.'
+        }
         finally { Exit-PluriBotBootstrapLock $lock }
     }
 }
@@ -829,9 +848,9 @@ Invoke-Dlss5Case 'package fresh machine seeds trust and the slot then arms throu
     $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-fresh' -StubBody @('exit /b 0')
     $status = Get-Dlss5LaunchStatus $fixture
     Assert-Dlss5True ($status.state_empty -and -not $status.armed) 'A fresh copy was not an unarmed new package.'
-    $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-    Assert-Dlss5Equal $machine['bootstrap_checksum.' + $script:CandidateVersion] $script:CandidateIdentity.PublishedSha256 'The whole-file entry is not the published form.'
-    Assert-Dlss5Equal $machine['bootstrap_engine_checksum.' + $script:CandidateVersion] $script:CandidateIdentity.EngineSha256 'The engine entry was not recorded.'
+    $engine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker
+    Assert-Dlss5Equal $engine['release_trust.' + $script:CandidateVersion + '-' + $script:CandidateIdentity.MissionVersion] $script:CandidateIdentity.PublishedSha256 'The release record is not the published form.'
+    Assert-Dlss5Equal $engine['engine_trust.' + $script:CandidateVersion] $script:CandidateIdentity.EngineSha256 'The engine entry was not recorded.'
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) -Right $script:CandidateIdentity.PublishedBytes) 'The slot was not seeded with the published form.'
     $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('describe it')
     Assert-Dlss5Equal $refused.ExitCode 8 'A command-line task ran on a disarmed copy.'
@@ -962,7 +981,7 @@ Invoke-Dlss5Case 'package a blocked stage says why before its recovery commands'
 Invoke-Dlss5Case 'package runs only under the file name its mission declares' {
     # A copy under another name is told to rename itself, with its .bkp, before anything is written, and the game-local commands do not
     # accept it as the game-local copy.
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-declared-name'
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-declared-name' -NoReleaseRecord
     $misnamed = Join-Path $fixture.Game 'DLSS5-ADDER.cmd'
     Move-Item -LiteralPath $fixture.Updater -Destination $misnamed
     $fixture.Updater = $misnamed
@@ -993,7 +1012,7 @@ Invoke-Dlss5Case 'package runs only under the file name its mission declares' {
 }
 
 Invoke-Dlss5Case 'package plain mission asks before trust and launches with only its own folder' {
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-plain' -StubBody @('echo %*> "%DLSS5_TEST_ARGS_PATH%"', 'cd> "%DLSS5_TEST_CWD_PATH%"', ('if defined DLSS5_TEST_SECTIONS_CAPTURE_PATH ' + $script:SectionCaptureStubLine), 'if defined DLSS5_TEST_READONLY_PATH attrib +r "%DLSS5_TEST_READONLY_PATH%"', 'exit /b 0')
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-plain' -NoReleaseRecord -StubBody @('echo %*> "%DLSS5_TEST_ARGS_PATH%"', 'cd> "%DLSS5_TEST_CWD_PATH%"', ('if defined DLSS5_TEST_SECTIONS_CAPTURE_PATH ' + $script:SectionCaptureStubLine), 'if defined DLSS5_TEST_READONLY_PATH attrib +r "%DLSS5_TEST_READONLY_PATH%"', 'exit /b 0')
     Set-Dlss5FixturePackage $fixture (New-Dlss5PlainPackageBytes)
     $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
     Assert-Dlss5Equal $refused.ExitCode 4 'A plain mission was trusted on first use without asking.'
@@ -1002,6 +1021,9 @@ Invoke-Dlss5Case 'package plain mission asks before trust and launches with only
     Assert-Dlss5True (-not (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))).State.Armed -and (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))).State.Empty) 'A refused state-changing item changed the package.'
     Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     $status = Get-Dlss5LaunchStatus $fixture
+    # Admitted on an engine record another mission's copy wrote, the plain mission still records its own history entry.
+    $history = (Get-PluriBotTrustMap (Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker)).MissionEngines
+    Assert-Dlss5True ($history.ContainsKey('hello-world') -and $history['hello-world'].Contains([int]$script:CandidateVersion)) 'A trusted plain launch did not record its mission''s engine history.'
     Assert-Dlss5Equal $status.mission_id 'hello-world' 'The plain mission id was not reported.'
     [void](Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect))
     $argsPath = Join-Path $fixture.Root 'args.txt'
@@ -1016,8 +1038,7 @@ Invoke-Dlss5Case 'package plain mission asks before trust and launches with only
     Assert-Dlss5True (-not (Test-Path -LiteralPath $fixture.GameNotesPath)) 'A plain session wrote game notes.'
     Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) 'A plain session wrote the shared slot.'
     Assert-Dlss5True (-not (Get-Dlss5LaunchStatus $fixture).armed) 'A successful plain run did not disarm a mission that is not rerunnable.'
-    $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-    Assert-Dlss5True (-not $machine.Contains('bootstrap_checksum.' + $script:CandidateVersion)) 'A plain mission recorded a whole-file entry.'
+    Assert-Dlss5Equal (Get-PluriBotTrustMap (Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker)).Releases.Count 0 'A plain mission recorded a release.'
     # A command-line task reaches the plain prompt verbatim.
     Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-arm', (Get-Dlss5LaunchStatus $fixture).expect)).ExitCode 0 'Headless Arm failed on a disarmed plain copy.'
     $capture = New-Dlss5SectionCapture $fixture
@@ -1046,19 +1067,15 @@ Invoke-Dlss5Case 'package stages and adopts a later version that reads the state
     [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $later)
     $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $script:LaterVersion; sha256 = $laterIdentity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
-    $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
-    $notes = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-    $notes['bootstrap_checksum.' + $script:LaterVersion] = $laterIdentity.Sha256
-    $notes['bootstrap_highest_version_seen'] = [string]$script:LaterVersion
-    [IO.File]::WriteAllText($machinePath, (ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder), [Text.UTF8Encoding]::new($false))
+    Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Whole @{ $script:LaterVersion = $laterIdentity.Sha256 } -History @{}
     $child = Get-Dlss5LaunchStatus $fixture
     Assert-Dlss5Equal ([int]$child.version) $script:LaterVersion 'The later version was not adopted, or the re-executed child did not carry --internal-status.'
     Assert-Dlss5True ($child.update_pending -and -not $child.armed) 'The later version did not read the update record this version wrote.'
     $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
     Assert-Dlss5True ($after.State.Update.FromVersion -eq $script:CandidateVersion -and $after.State.Update.FromMissionHash -ceq $script:CandidateIdentity.MissionSha256 -and -not $after.State.Update.ReplacedEdit) 'The update record is wrong.'
-    $machine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
-    Assert-Dlss5Equal $machine['bootstrap_engine_checksum.' + $script:LaterVersion] $laterIdentity.EngineSha256 'The later version did not derive its own engine entry.'
-    Assert-Dlss5Equal $machine['bootstrap_engine_highest_version_seen'] ([string]$script:LaterVersion) 'The engine maximum did not follow.'
+    $engine = Get-PluriBotTrustMap (Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker)
+    Assert-Dlss5Equal $engine.EngineEntries[[int]$script:LaterVersion] $laterIdentity.EngineSha256 'The later version did not derive its own engine entry.'
+    Assert-Dlss5True $engine.MissionEngines['dlss5'].Contains([int]$script:LaterVersion) 'The later version did not join the DLSS engine history.'
 }
 
 Invoke-Dlss5Case 'package concurrent writes keep each other' {
@@ -1197,9 +1214,10 @@ Invoke-Dlss5Case 'package adoption into the shared slot itself reports success' 
     # Adoption records engine trust only for the running engine, so the run stands in for the later version adopting over the candidate
     # in the slot.
     [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
-    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
     $laterBytes = New-Dlss5VersionBytes $script:LaterVersion
     $later = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
+    # Only a recorded release fills the slot, so both the slot's release and the adopted one are recorded.
+    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256; $script:LaterVersion = $later.Sha256 }
     $candidatePath = Join-Path $store 'DLSS5-Bot.candidate.cmd'
     [IO.File]::WriteAllBytes($candidatePath, $laterBytes)
     $hash = $later.Sha256
@@ -1275,7 +1293,8 @@ Invoke-Dlss5Case 'package a skipped update refuses with the full admission remed
     $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $laterBytes)
-    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:LaterVersion = (Get-PluriBotBootstrapIdentity -Bytes $laterBytes).Sha256 }
+    $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
+    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:LaterVersion = $laterIdentity.Sha256 } -Engine @{ $script:LaterVersion = $laterIdentity.EngineSha256 }
     $message = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
         $local = Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath
         try { $null = Invoke-PluriBotStartupReconciliation -Path $packagePath -Executing $local; return '' }
@@ -1401,15 +1420,17 @@ Invoke-Dlss5Case 'package reconciliation decisions cover continue, coexistence, 
     $armed = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Armed $true)) -Strict
     $decide = { param($Local, $Canonical = $null, [switch]$Malformed, $Approval = $null) Get-PluriBotReconciliationDecision -Executing $Local -Local $Local -Canonical $Canonical -Stage $null -Trust $trust -CanonicalMalformed:$Malformed -Approval $Approval }
     $decision = & $decide $edited
-    Assert-Dlss5True ($decision.Action -ceq 'continue' -and -not $decision.RecordWholeFile) 'An edited copy with no slot did not continue without recording whole-file trust.'
+    Assert-Dlss5Equal $decision.Action 'continue' 'An edited copy with no slot did not continue.'
     $decision = & $decide $published
-    Assert-Dlss5True ($decision.Action -ceq 'seed' -and $decision.RecordWholeFile) 'An unedited published copy with no slot did not seed it.'
+    Assert-Dlss5Equal $decision.Action 'seed' 'An unedited recorded release with no slot did not seed it.'
+    # A copy without a release record never fills the slot; it is only asked about its engine.
+    Assert-Dlss5Equal (Get-PluriBotReconciliationDecision -Executing $published -Local $published -Canonical $null -Stage $null -Trust (New-Dlss5TrustFixture).Trust -Approval $null).Action 'prompt-engine' 'A copy without a release record was offered the slot.'
     $fresh = (New-Dlss5TrustFixture).Trust
     $decideFresh = { param($Approval) Get-PluriBotReconciliationDecision -Executing $edited -Local $edited -Canonical $null -Stage $null -Trust $fresh -Approval $Approval }
     Assert-Dlss5Equal (& $decideFresh $null).Action 'prompt-engine' 'An edited copy on a fresh machine was trusted on first use without being asked.'
     Assert-Dlss5Throws { $null = & $decideFresh $false } ([IO.InvalidDataException]) 'A declined engine question on a fresh machine did not refuse.'
     $decision = & $decideFresh $true
-    Assert-Dlss5True ($decision.Action -ceq 'continue' -and $decision.Scope -ceq 'full' -and -not $decision.RecordWholeFile) 'An approved engine question on a fresh machine did not continue to first-use admission.'
+    Assert-Dlss5True ($decision.Action -ceq 'continue' -and $decision.Scope -ceq 'full') 'An approved engine question on a fresh machine did not continue to first-use admission.'
     # A slot of the same version whose trust records were lost asks the same question.
     $sameVersion = Get-PluriBotReconciliationDecision -Executing $edited -Local $edited -Canonical $published -Stage $null -Trust $fresh -Approval $null
     Assert-Dlss5Equal $sameVersion.Action 'prompt-engine' 'An edited copy beside a same-version slot without trust records was trusted on first use without being asked.'
@@ -1417,16 +1438,19 @@ Invoke-Dlss5Case 'package reconciliation decisions cover continue, coexistence, 
     foreach ($local in @($armed, $edited)) {
         $decision = & $decide $local $published
         Assert-Dlss5Equal $decision.Action 'continue' 'An equal-version copy differing in state or mission did not coexist with the slot.'
-        Assert-Dlss5Equal $decision.RecordWholeFile (-not $local.State.MissionEdited) 'Whole-file recording did not follow the copy''s published form.'
     }
     $decision = & $decide $published -Malformed
     Assert-Dlss5True ($decision.Action -ceq 'disabled' -and $decision.Scope -ceq 'executing-only') 'A malformed slot did not limit admission to the executing copy.'
     Assert-Dlss5Throws { $null = & $decide $edited -Malformed } ([IO.InvalidDataException]) 'A malformed slot authorized an edited copy without an engine entry.'
     $later = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5LaterVersionBytes)
-    Assert-Dlss5Equal (& $decide $later $published).Action 'prompt' 'A newer local copy over the slot was not asked about.'
-    Assert-Dlss5Throws { $null = & $decide $later $published -Approval $false } ([IO.InvalidDataException]) 'A declined promotion of a first-use copy did not refuse.'
+    # A newer copy without a release record is asked only about its engine; with one, about filling the slot.
+    Assert-Dlss5Equal (& $decide $later $published).Action 'prompt-engine' 'A newer copy without a release record was offered the slot.'
+    $trust = (New-Dlss5TrustFixture -Whole @{ $script:CandidateVersion = $published.Sha256; $script:LaterVersion = $later.Sha256 }).Trust
+    Assert-Dlss5Equal (& $decide $later $published).Action 'prompt' 'A newer recorded release over the slot was not asked about.'
+    $declined = & $decide $later $published -Approval $false
+    Assert-Dlss5True ($declined.Action -ceq 'continue' -and $declined.Scope -ceq 'derive') 'A declined promotion of a recorded release did not continue on its derived engine.'
     $decision = & $decide $later $published -Approval $true
-    Assert-Dlss5True ($decision.Action -ceq 'promote-local' -and $decision.RecordWholeFile) 'An approved promotion did not promote the local copy.'
+    Assert-Dlss5Equal $decision.Action 'promote-local' 'An approved promotion did not promote the local copy.'
 }
 
 Invoke-Dlss5Case 'package concurrent adoption accepts a game-local file with a state section' {
@@ -1441,11 +1465,14 @@ Invoke-Dlss5Case 'package concurrent adoption accepts a game-local file with a s
     Assert-Dlss5Throws { $null = Assert-PluriBotExecutingLocalIdentity -Executing $script:CandidateIdentity -Local $laterArmed -Canonical $laterPublished -Trust $untrusted } ([IO.InvalidDataException]) 'An untrusted newer game-local copy was accepted.'
 }
 
-Invoke-Dlss5Case 'package whole-file trust is recorded only for unedited DLSS packages' {
+Invoke-Dlss5Case 'package first-use admission records the engine and the history it is entitled to, never a release' {
+    # A DLSS copy adds to the DLSS history only with a verified own release; a copy of another mission always adds to its own.
+    $pair = [string]$script:CandidateVersion + '-' + [string]$script:CandidateIdentity.MissionVersion
     $cases = [ordered]@{
-        'published' = [pscustomobject]@{ Bytes = $script:CandidateBytes; Records = $true }
-        'edited' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true)); Records = $false }
-        'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PlainPackageBytes); Records = $false }
+        'published' = [pscustomobject]@{ Bytes = $script:CandidateBytes; Mission = 'dlss5'; History = $false }
+        'edited' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true)); Mission = 'dlss5'; History = $false }
+        'edited-own-release' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease $pair)); Mission = 'dlss5'; History = $true }
+        'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PlainPackageBytes); Mission = 'hello-world'; History = $true }
     }
     foreach ($kind in $cases.Keys) {
         $case = $cases[$kind]
@@ -1453,14 +1480,82 @@ Invoke-Dlss5Case 'package whole-file trust is recorded only for unedited DLSS pa
             param($PackagePath)
             $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
             $lock = Enter-PluriBotBootstrapLock
-            try { $admission = Invoke-PluriBotEngineAdmission -Identity $identity -State (Read-PluriBotSharedBootstrapState) -RecordWholeFile }
+            try { $admission = Invoke-PluriBotEngineAdmission -Identity $identity -State (Read-PluriBotSharedBootstrapState) }
             finally { Exit-PluriBotBootstrapLock $lock }
             Assert-Dlss5Equal $admission 'first-use' "The $kind copy was not trusted on first use."
 
             return (Read-PluriBotTrustState).Trust
         }
         Assert-Dlss5Equal $trust.EngineEntries[$script:CandidateVersion] $script:CandidateIdentity.EngineSha256 "The $kind copy did not record its engine entry."
-        Assert-Dlss5Equal $trust.Entries.ContainsKey($script:CandidateVersion) $case.Records "Whole-file recording for the $kind copy was wrong."
+        Assert-Dlss5Equal $trust.Releases.Count 0 "First use of the $kind copy recorded a release."
+        $held = $trust.MissionEngines.ContainsKey($case.Mission) -and $trust.MissionEngines[$case.Mission].Contains([int]$script:CandidateVersion)
+        Assert-Dlss5Equal $held $case.History "The $kind copy's admission got its mission history wrong."
+    }
+}
+
+Invoke-Dlss5Case 'package a marked build writes trust only in a store with the test-store marker' {
+    Invoke-Dlss5PackageInteraction -Name 'package-marker-gate' -Bytes $script:CandidateBytes -Action {
+        param($PackagePath)
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
+        Assert-Dlss5Equal $identity.Mark 'dev' 'The candidate is not the marked build this case needs.'
+        Remove-Item -LiteralPath (Get-PluriBotStorePath 'test-store.marker') -Force
+        $saved = @{ Identity = $script:PluriBotExecutingIdentity; Engine = $script:PluriBotExecutingEngineSha256 }
+        $lock = Enter-PluriBotBootstrapLock
+        try {
+            $script:PluriBotExecutingEngineSha256 = $identity.EngineSha256
+            $script:PluriBotExecutingIdentity = $identity
+            $message = ''
+            try { Write-PluriBotEngineTrust $identity } catch [IO.InvalidDataException] { $message = $_.Exception.Message }
+            Assert-Dlss5True $message.Contains('writes trust only in an isolated test store') "A marked build wrote trust in a store without the marker: $message"
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.EngineEntries.Count 0 'The refused trust write wrote a record.'
+            # The same bytes without the mark, as a release carries them, write their trust anywhere.
+            $released = $identity.PSObject.Copy()
+            $released.Mark = $null
+            $script:PluriBotExecutingIdentity = $released
+            Write-PluriBotEngineTrust $released
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.EngineEntries[[int]$identity.Version] $identity.EngineSha256 'An unmarked build did not write its trust.'
+        }
+        finally { Exit-PluriBotBootstrapLock $lock; $script:PluriBotExecutingIdentity = $saved.Identity; $script:PluriBotExecutingEngineSha256 = $saved.Engine }
+    }
+}
+
+Invoke-Dlss5Case 'package own release is set at the first content write and carried by later writes and updates' {
+    $pair = [string]$script:CandidateVersion + '-' + [string]$script:CandidateIdentity.MissionVersion
+    # The STATE record holds a pair or none, and nothing else.
+    foreach ($value in @($pair, 'none')) {
+        $state = ConvertFrom-PluriBotStateBody (New-Dlss5StateLines -MissionEdited $true -OwnRelease $value)
+        Assert-Dlss5Equal $state.OwnRelease $value "The own release $value did not round trip."
+    }
+    foreach ($bad in @('1', '0-1', '1-0', 'None', '1-2147483648')) {
+        Assert-Dlss5Throws { $null = ConvertFrom-PluriBotStateBody @('state_schema: 1', 'armed: false', 'mission_edited: true', ('own_release: ' + $bad)) } ([FormatException]) "A malformed own release was accepted: $bad"
+    }
+    Invoke-Dlss5WithLocalAppData -Path (Join-Path $script:ScratchRoot 'package-own-release\localappdata') -Action {
+        # Without a release record the copy has no verified own DLSS release; with one, its first write records the pair it embeds.
+        Assert-Dlss5Equal (Get-PluriBotMissionEditState $script:CandidateIdentity).OwnRelease 'none' 'An unverified copy recorded a pair as its own release.'
+        Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -History @{}
+        Assert-Dlss5Equal (Get-PluriBotMissionEditState $script:CandidateIdentity).OwnRelease $pair 'A verified copy''s first write did not record its own release.'
+        # A later write keeps the record, and a write that turns another mission into a DLSS one records none.
+        $edited = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease '1-7'))
+        Assert-Dlss5Equal (Get-PluriBotMissionEditState $edited).OwnRelease '1-7' 'A later write did not keep the own release.'
+        $plain = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes (New-Dlss5PlainPackageBytes) -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease 'none'))
+        Assert-Dlss5Equal (Get-PluriBotMissionEditState $plain -NewMissionId 'dlss5').OwnRelease 'none' 'A write that made another mission a DLSS one kept another value.'
+        Assert-Dlss5Equal (Get-PluriBotMissionEditState $plain).OwnRelease 'none' 'A write that kept another mission changed its record.'
+        # An update that keeps an edited mission makes a recorded release it applied the copy's own; an applied candidate without a release
+        # record, as adoption applies, leaves the copy's own release as it was; a whole-file update drops the record.
+        $edit = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
+        $local = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease 'none'))
+        $later = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5LaterVersionBytes)
+        foreach ($own in @('none', $pair)) {
+            $copy = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease $own))
+            $unrecorded = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $copy -Chosen $later -Trust (Read-PluriBotTrustState).Trust)
+            Assert-Dlss5Equal $unrecorded.State.OwnRelease $own "An applied candidate without a release record replaced the own release $own."
+        }
+        Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:LaterVersion = $later.Sha256 } -History @{}
+        $trust = (Read-PluriBotTrustState).Trust
+        $kept = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $local -Chosen $later -Trust $trust)
+        Assert-Dlss5Equal $kept.State.OwnRelease ([string]$script:LaterVersion + '-' + [string]$later.MissionVersion) 'An engine-only update did not record the release it applied.'
+        $whole = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $script:CandidateIdentity -Chosen $later -Trust $trust)
+        Assert-Dlss5Equal $whole.State.OwnRelease $null 'A whole-file update kept an own-release record.'
     }
 }
 
@@ -1512,7 +1607,7 @@ Invoke-Dlss5Case 'package blocks a legacy stage and a stage that is not a clean 
         'legacy' = [pscustomobject]@{ Bytes = $legacyBytes; Kind = 'blocked'; Reason = $script:PluriBotLegacyPackageMessage; LegacyVersion = 67 }
         'armed' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -State (New-Dlss5StateLines -Armed $true)); Kind = 'blocked'; Reason = 'The staged file is not a DLSS package in published form.'; LegacyVersion = 0 }
         'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"hello-world","rerun":false}') })); Kind = 'blocked'; Reason = 'The staged file is not a DLSS package in published form.'; LegacyVersion = 0 }
-        'unknown project key' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","rerun":true,"approval_mode":"manual"}' + $script:PackageNewline) })); Kind = 'trusted'; Reason = $null; LegacyVersion = 0 }
+        'unknown project key' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","mission_version":1,"rerun":true,"approval_mode":"manual"}' + $script:PackageNewline) })); Kind = 'trusted'; Reason = $null; LegacyVersion = 0 }
     }
     foreach ($name in $cases.Keys) {
         $case = $cases[$name]
@@ -1715,7 +1810,9 @@ Invoke-Dlss5Case 'package section writes refuse while the Git gate refuses' {
     # Unreadable trust records also block section writes, without blaming Git.
     $block = Invoke-Dlss5PackageInteraction -Name 'package-block-notes' -Bytes $script:CandidateBytes -Action {
         param($PackagePath)
-        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5_MACHINE_NOTES.md'), [byte[]](0xFF, 0x0D, 0x0A))
+        # The engine file holds the trust records, so its damage is what blocks.
+        New-Item -ItemType Directory -Force (Split-Path -Parent (Get-PluriBotEngineFilePath)) | Out-Null
+        [IO.File]::WriteAllBytes((Get-PluriBotEngineFilePath), [byte[]](0xFF, 0x0D, 0x0A))
 
         return Get-PluriBotSectionWriteBlock $PackagePath
     }

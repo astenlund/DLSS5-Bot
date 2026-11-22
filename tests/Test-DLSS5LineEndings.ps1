@@ -101,8 +101,9 @@ function New-Dlss5TrackedLfFixture {
     param([Parameter(Mandatory=$true)][string]$Name, [switch]$Trusted)
 
     # A game folder whose Git repository holds the package with LF endings, as a checkout without CRLF conversion leaves it. A trusted
-    # machine has run this version before, as the installed shared copy guarantees on the author's machine.
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name $Name
+    # machine has run this version before, as the installed shared copy guarantees on the author's machine; an untrusted one has no
+    # trust for it at all, not even the release record an install writes.
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name $Name -NoReleaseRecord:(-not $Trusted)
     if ($Trusted) { $null = Get-Dlss5LaunchStatus $fixture }
     $fixture | Add-Member -NotePropertyName Published -NotePropertyValue ([IO.File]::ReadAllBytes($fixture.Updater))
     [IO.File]::WriteAllBytes($fixture.Updater, (ConvertTo-Dlss5TestLfBytes $fixture.Published))
@@ -143,5 +144,7 @@ Invoke-Dlss5Case 'line endings a Git-tracked LF copy on a machine new to its ver
     Assert-Dlss5TrackedRepair -Fixture $fixture -Process $process
     Assert-Dlss5True ($process.ExitCode -ne 0 -and ($process.StandardOutput + $process.StandardError).Contains('Updater Git state blocks replacement')) "The relaunch of the uncommitted repair on a new machine was not refused by the Git check: exit $($process.ExitCode) $($process.StandardOutput) $($process.StandardError)"
     & git -C $fixture.Game commit --quiet -am 'test: commit the CRLF repair' | Out-Null
+    # Committed, the copy passes the Git check; with the release now verified on this machine, it reaches the disarmed refusal.
+    Add-Dlss5StoreReleaseRecord -MachineDirectory $fixture.MachineDirectory -PackagePath $UpdaterPath
     Assert-Dlss5ReachesDisarmedRefusal -Process (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check the settings')) -Context 'after its commit'
 }

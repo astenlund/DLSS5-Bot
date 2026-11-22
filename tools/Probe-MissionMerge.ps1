@@ -56,7 +56,9 @@ foreach ($hostName in $Hosts) {
         [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $candidateBytes)
         $lock = Enter-PluriBotBootstrapLock
         try {
-            Write-PluriBotImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256 })
+            # The isolated store is a test store, where the marked candidate records itself as the release the copy was edited from.
+            [IO.File]::WriteAllText((Get-PluriBotStorePath 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
+            Write-PluriBotReleaseTrust $release
         }
         finally { Exit-PluriBotBootstrapLock $lock }
         Save-PluriBotMissionAncestor -Files $ancestor -MissionHash $ancestorHash

@@ -140,7 +140,7 @@ Invoke-Dlss5Case 'mission stores placeholders follow the declared slots, and the
 Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and free-form rules list each store with its protocol' {
     $render = { param([string[]]$Slots) Get-PluriBotKeyedStoreRules -Slots $Slots -EngineFilePath 'C:\Store\engine\ENGINE.md' }
     $all = & $render @('target', 'machine', 'knowledge')
-    foreach ($expected in @('any of the three notes files', 'All three files require', 'between game, machine, and shared-project ownership.', 'Local\Pluri-Bot-MACHINE-NOTES', ' Game notes', 'do not use the machine mutex', 'remove them. Current trust is in the engine file C:\Store\engine\ENGINE.md. The engine file')) { Assert-Dlss5True ($all.Contains($expected)) "The full rules lack: $expected" }
+    foreach ($expected in @('any of the three notes files', 'All three files require', 'between game, machine, and shared-project ownership.', 'Local\Pluri-Bot-MACHINE-NOTES', ' Game notes', 'do not use the machine mutex', 'remove them. Trust is in the engine file C:\Store\engine\ENGINE.md. The engine file')) { Assert-Dlss5True ($all.Contains($expected)) "The full rules lack: $expected" }
     $two = & $render @('target', 'knowledge')
     Assert-Dlss5True ($two.Contains('either of the two notes files') -and $two.Contains('Both files require') -and $two.Contains('between game and shared-project ownership.')) "The two-store rules were wrong: $two"
     Assert-Dlss5True (-not $two.Contains('.bootstrap.lock') -and -not $two.Contains('bootstrap_ keys') -and -not $two.Contains('machine mutex')) "The rules named the undeclared machine notes: $two"
@@ -402,7 +402,7 @@ Invoke-Dlss5Case 'mission stores notes validation reports pass, finding and dama
         [IO.File]::WriteAllText($Fixture.GameNotesPath, $text, [Text.UTF8Encoding]::new($false))
     }
     # An untrusted copy is refused before anything is read, and nothing is reported.
-    $untrusted = New-Dlss5IsolatedLaunchFixture -Name 'notes-validate-untrusted'
+    $untrusted = New-Dlss5IsolatedLaunchFixture -Name 'notes-validate-untrusted' -NoReleaseRecord
     & $writeNotes $untrusted
     $run = & $validate $untrusted
     Assert-Dlss5True ($run.Process.ExitCode -eq 4 -and $run.Process.StandardError.Contains('not trusted') -and $run.Lines -eq 0) "An untrusted copy was not refused: $($run.Process.ExitCode) $($run.Process.StandardOutput) $($run.Process.StandardError)"
@@ -570,8 +570,7 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             $notes['game_quirks'] = 'remembered'
             Write-PluriBotNotesFileAtomically -Path $gameNotesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder
             Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
-            $machineText = [IO.File]::ReadAllText($machinePath)
-            [IO.File]::WriteAllText($machinePath, $machineText.Replace("### schema_version: 1`r`n", "### schema_version: 1`r`n### hardware_constraints: remembered`r`n### dlssnr_patcher.note: remembered`r`n"), $utf8)
+            [IO.File]::WriteAllText($machinePath, "$MachineNotesBeginMarker`r`n### schema_version: 1`r`n### hardware_constraints: remembered`r`n### dlssnr_patcher.note: remembered`r`n### bootstrap_highest_version_seen: 67`r`n### bootstrap_checksum.67: $('a' * 64)`r`n$MachineNotesEndMarker`r`n", $utf8)
             $knowledge = New-PluriBotSeededProjectKnowledge
             $knowledge['renodx'] = 'remembered'
             Write-PluriBotNotesFileAtomically -Path $knowledgePath -Notes $knowledge -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker -KnownOrder $ProjectKnowledgeOrder
@@ -595,8 +594,8 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             Assert-Dlss5True ($clearedGame['game_quirks'] -ceq '' -and $clearedGame['game_fingerprint'] -ceq $fingerprint) 'Clear lost the fingerprint or kept the memory of the game notes.'
             $clearedMachine = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
             Assert-Dlss5True (-not $clearedMachine.Contains('hardware_constraints') -and -not $clearedMachine.Contains('dlssnr_patcher.note')) 'Clear kept the mission memory of the machine notes.'
-            Assert-Dlss5Equal $clearedMachine[('bootstrap_checksum.' + $script:CandidateVersion)] $script:CandidateIdentity.Sha256 'Clear lost the whole-file trust entry.'
-            Assert-Dlss5Equal $clearedMachine[('bootstrap_engine_checksum.' + $script:CandidateVersion)] $script:CandidateIdentity.EngineSha256 'Clear lost the engine trust entry.'
+            Assert-Dlss5Equal $clearedMachine['bootstrap_checksum.67'] ('a' * 64) 'Clear changed a legacy trust record the machine notes held.'
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.EngineEntries[[int]$script:CandidateVersion] $script:CandidateIdentity.EngineSha256 'Clearing the machine notes touched the engine trust records.'
             $clearedKnowledge = Read-PluriBotNotesFile -Path $knowledgePath -BeginMarker $ProjectKnowledgeBeginMarker -EndMarker $ProjectKnowledgeEndMarker
             Assert-Dlss5True ($clearedKnowledge['renodx'] -ceq '' -and $clearedKnowledge['status'] -ceq 'empty') 'Clear did not empty the knowledge.'
             # A pending legacy marker and unreadable files refuse, leaving the file alone.

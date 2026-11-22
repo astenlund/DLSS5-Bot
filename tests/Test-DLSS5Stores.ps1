@@ -138,7 +138,7 @@ Invoke-Dlss5Case 'store engine file and location record round trip' {
         Assert-Dlss5Equal $engine.Trust.EngineEntries[[int]$script:CandidateVersion] ('b' * 64) 'The engine file lost its engine entry.'
         $text = [IO.File]::ReadAllText((Get-PluriBotEngineFilePath))
         Assert-Dlss5Equal $text (ConvertTo-PluriBotNotesDocument -Notes $engine.Notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder) 'The engine file did not round trip byte for byte.'
-        Assert-Dlss5True $text.StartsWith($EngineBeginMarker + "`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: ", [StringComparison]::Ordinal) 'The engine file does not open with its marker, schema and trust records.'
+        Assert-Dlss5True $text.StartsWith($EngineBeginMarker + "`r`n### schema_version: 1`r`n### engine_trust.", [StringComparison]::Ordinal) 'The engine file does not open with its marker, schema and trust records.'
         $step = Invoke-Dlss5TestLocationStep -Package $Case.Package
         Assert-Dlss5True $step.Result.Created 'The first session did not create the location record.'
         $state = Get-PluriBotLocationState -Location $step.Location
@@ -297,7 +297,9 @@ Invoke-Dlss5Case 'store lock order, timeouts and abandoned mutexes fail closed' 
     Invoke-Dlss5StoreCase -Name 'store-locks' -Body {
         param($Case)
         Assert-Dlss5Throws { Write-PluriBotEngineFileNotes -Notes (New-Dlss5TrustFixture).Notes -Current (Read-PluriBotEngineFile) } ([InvalidOperationException]) 'An engine file write ran without the bootstrap lock.'
-        Assert-Dlss5Throws { Sync-PluriBotTrustStores } ([InvalidOperationException]) 'Trust reconciliation ran without the bootstrap lock.'
+        $message = ''
+        try { Write-PluriBotReleaseTrust $script:CandidateIdentity } catch [InvalidOperationException] { $message = $_.Exception.Message }
+        Assert-Dlss5Equal $message 'Trust writes require the bootstrap lock.' 'A release record write ran without the bootstrap lock, or was refused for another reason.'
         $step = Invoke-Dlss5TestLocationStep -Package $Case.Package
         $recordPath = (Get-PluriBotLocationState -Location $step.Location).RecordPath
         $before = [IO.File]::ReadAllBytes($recordPath)
@@ -399,7 +401,7 @@ Invoke-Dlss5Case 'store unreadable engine file and location record refuse and st
         param($Case)
         $path = Get-PluriBotEngineFilePath
         New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
-        foreach ($content in @("not an engine file`r`n", "$EngineBeginMarker`r`n### schema_version: 2`r`n$EngineEndMarker`r`n", "$EngineBeginMarker`r`n### schema_version: 1`r`n### bootstrap_highest_version_seen: 9`r`n$EngineEndMarker`r`n")) {
+        foreach ($content in @("not an engine file`r`n", "$EngineBeginMarker`r`n### schema_version: 2`r`n$EngineEndMarker`r`n", "$EngineBeginMarker`r`n### schema_version: 1`r`n### engine_trust.9: bad`r`n$EngineEndMarker`r`n")) {
             [IO.File]::WriteAllText($path, $content, [Text.UTF8Encoding]::new($false))
             $message = ''
             try { $null = Read-PluriBotTrustState }
@@ -436,58 +438,39 @@ Invoke-Dlss5Case 'store unreadable engine file and location record refuse and st
     Assert-Dlss5Equal ([IO.File]::ReadAllText($enginePath)) "damaged`r`n" 'A refused launch replaced the damaged engine file.'
 }
 
-Invoke-Dlss5Case 'store trust union, conflict refusal and two-way reconciliation including an interrupted mirror' {
+Invoke-Dlss5Case 'store a release record is written only for a published DLSS release and only ever added' {
     Invoke-Dlss5StoreCase -Name 'store-trust' -Body {
         param($Case)
-        $machine = (New-Dlss5TrustFixture -Whole @{ 52 = ('a' * 64) } -Engine @{ 52 = ('b' * 64) }).Notes
-        $machine['hardware_constraints'] = 'user note'
+        $identity = $script:CandidateIdentity
+        $pair = [string]$identity.Version + '-' + [string]$identity.MissionVersion
+        $machine = New-Dlss5LegacyMachineNotes
         $machinePath = Write-Dlss5TestStoreNotes -Notes $machine -Machine
-        $null = Write-Dlss5TestStoreNotes -Notes (New-Dlss5TrustFixture -Whole @{ 53 = ('c' * 64) } -Engine @{ 53 = ('d' * 64) }).Notes
-        $union = (Read-PluriBotTrustState).Trust
-        Assert-Dlss5True ($union.Entries[52] -ceq ('a' * 64) -and $union.Entries[53] -ceq ('c' * 64) -and $union.EngineEntries[52] -ceq ('b' * 64) -and $union.EngineEntries[53] -ceq ('d' * 64)) 'Trust is not the union of both files.'
-        Assert-Dlss5True ($union.Maximum -eq 53 -and $union.EngineMaximum -eq 53) 'The highest version seen is not the maximum over the union.'
-        $lock = Enter-PluriBotBootstrapLock
-        try { Sync-PluriBotTrustStores }
-        finally { Exit-PluriBotBootstrapLock $lock }
-        $engine = Read-Dlss5TestStoreNotes
-        $machine = Read-Dlss5TestStoreNotes -Machine
-        foreach ($notes in @($engine, $machine)) {
-            Assert-Dlss5True ($notes['bootstrap_checksum.52'] -ceq ('a' * 64) -and $notes['bootstrap_checksum.53'] -ceq ('c' * 64) -and $notes['bootstrap_engine_checksum.52'] -ceq ('b' * 64) -and $notes['bootstrap_engine_checksum.53'] -ceq ('d' * 64)) 'Reconciliation did not copy each entry into the file that lacked it.'
-            Assert-Dlss5True ($notes['bootstrap_highest_version_seen'] -ceq '53' -and $notes['bootstrap_engine_highest_version_seen'] -ceq '53') 'Reconciliation left a file maximum behind its entries.'
-        }
-        Assert-Dlss5Equal $machine['hardware_constraints'] 'user note' 'Reconciliation lost mission memory in the machine notes.'
-        # An entry written into the engine file whose mirror write was interrupted is mirrored by the next reconciliation.
-        $identity = [pscustomobject]@{ Version = 60; PublishedSha256 = ('e' * 64) }
+        $machineBefore = [IO.File]::ReadAllText($machinePath)
         $lock = Enter-PluriBotBootstrapLock
         try {
-            & {
-                function Write-PluriBotMachineNotesState { throw [IO.IOException]::new('mirror interrupted') }
-                Assert-Dlss5Throws { Write-PluriBotImmutableTrust $identity } ([IO.IOException]) 'An interrupted mirror write was not reported.'
-            }
-            Assert-Dlss5Equal (Read-Dlss5TestStoreNotes)['bootstrap_checksum.60'] ('e' * 64) 'The engine file was not written before the mirror.'
-            Assert-Dlss5True (-not (Read-Dlss5TestStoreNotes -Machine).Contains('bootstrap_checksum.60')) 'The interrupted mirror wrote the machine notes.'
-            Sync-PluriBotTrustStores
-            Assert-Dlss5Equal (Read-Dlss5TestStoreNotes -Machine)['bootstrap_checksum.60'] ('e' * 64) 'Reconciliation did not complete the interrupted mirror.'
-            # An entry an older updater wrote into the machine notes alone reaches the engine file.
-            $machine = Read-Dlss5TestStoreNotes -Machine
-            $machine['bootstrap_checksum.61'] = ('f' * 64)
-            $machine['bootstrap_highest_version_seen'] = '61'
-            $null = Write-Dlss5TestStoreNotes -Notes $machine -Machine
-            Sync-PluriBotTrustStores
-            Assert-Dlss5Equal (Read-Dlss5TestStoreNotes)['bootstrap_checksum.61'] ('f' * 64) 'Reconciliation did not copy an older updater''s entry into the engine file.'
+            Write-PluriBotReleaseTrust $identity
+            $trust = (Read-PluriBotTrustState).Trust
+            Assert-Dlss5Equal $trust.Releases[$pair] $identity.PublishedSha256 'The release record was not written.'
+            Assert-Dlss5Equal $trust.EngineEntries.Count 0 'A release record write also wrote an engine record.'
+            $engineBefore = [IO.File]::ReadAllText((Get-PluriBotEngineFilePath))
+            # Writing the same release again changes nothing; other bytes under the pair are a collision.
+            Write-PluriBotReleaseTrust $identity
+            Assert-Dlss5Equal ([IO.File]::ReadAllText((Get-PluriBotEngineFilePath))) $engineBefore 'A repeated release record write changed the engine file.'
+            $other = $identity.PSObject.Copy()
+            $other.Sha256 = ('f' * 64)
+            $other.PublishedSha256 = ('f' * 64)
+            $message = ''
+            try { Write-PluriBotReleaseTrust $other } catch [IO.InvalidDataException] { $message = $_.Exception.Message }
+            Assert-Dlss5True $message.StartsWith('Release checksum collision', [StringComparison]::Ordinal) "Other bytes under a recorded pair were recorded, or refused for another reason: $message"
+            # An edited copy, another mission and a package without a pair never record a release.
+            $edited = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true))
+            $plain = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PlainPackageBytes)
+            $versionless = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","rerun":true}' + $script:PackageNewline) }))
+            foreach ($refused in @($edited, $plain, $versionless)) { Assert-Dlss5Throws { Write-PluriBotReleaseTrust $refused } ([InvalidOperationException]) 'A package that is no published DLSS release recorded a release.' }
+            Assert-Dlss5Equal ([IO.File]::ReadAllText((Get-PluriBotEngineFilePath))) $engineBefore 'A refused release record write changed the engine file.'
         }
         finally { Exit-PluriBotBootstrapLock $lock }
-        # The same version with two values is trust damage and refuses, changing neither file.
-        $machine = Read-Dlss5TestStoreNotes -Machine
-        $machine['bootstrap_checksum.53'] = ('0' * 64)
-        $null = Write-Dlss5TestStoreNotes -Notes $machine -Machine
-        $enginePath = Get-PluriBotEngineFilePath
-        $before = @([IO.File]::ReadAllText($machinePath), [IO.File]::ReadAllText($enginePath))
-        Assert-Dlss5Throws { $null = Read-PluriBotTrustState } ([IO.InvalidDataException]) 'Conflicting entries were accepted.'
-        $lock = Enter-PluriBotBootstrapLock
-        try { Assert-Dlss5Throws { Sync-PluriBotTrustStores } ([IO.InvalidDataException]) 'Reconciliation accepted conflicting entries.' }
-        finally { Exit-PluriBotBootstrapLock $lock }
-        Assert-Dlss5True ([IO.File]::ReadAllText($machinePath) -ceq $before[0] -and [IO.File]::ReadAllText($enginePath) -ceq $before[1]) 'A trust conflict changed a file.'
+        Assert-Dlss5Equal ([IO.File]::ReadAllText($machinePath)) $machineBefore 'A release record write touched the machine notes.'
     }
 }
 
@@ -495,7 +478,7 @@ Invoke-Dlss5Case 'store hardware and display migration covers every state and a 
     Invoke-Dlss5StoreCase -Name 'store-hardware-migration' -Body {
         param($Case)
         $legacy = [ordered]@{ gpu = 'Old GPU'; cpu = 'Old CPU'; probe_status = 'verified'; 'display.desk.alias' = 'My Desk'; 'display.desk.observed_name' = 'Old Monitor'; display_topology_status = 'verified' }
-        $machine = (New-Dlss5TrustFixture -Whole @{ 52 = ('a' * 64) }).Notes
+        $machine = (New-Dlss5LegacyMachineNotes)
         $machine['hardware_constraints'] = 'user note'
         foreach ($key in $legacy.Keys) { $machine[$key] = $legacy[$key] }
         $null = Write-Dlss5TestStoreNotes -Notes $machine -Machine
@@ -527,7 +510,7 @@ Invoke-Dlss5Case 'store hardware and display migration covers every state and a 
     # A machine without display records moves its hardware keys alone.
     Invoke-Dlss5StoreCase -Name 'store-hardware-no-display' -Body {
         param($Case)
-        $machine = (New-Dlss5TrustFixture -Whole @{ 52 = ('a' * 64) }).Notes
+        $machine = (New-Dlss5LegacyMachineNotes)
         $machine['gpu'] = 'Old GPU'
         $null = Write-Dlss5TestStoreNotes -Notes $machine -Machine
         Move-PluriBotLegacyHardwareKeys
@@ -688,23 +671,23 @@ Invoke-Dlss5Case 'store location folder without a readable record counts as unre
 Invoke-Dlss5Case 'store engine file writes keep existing trust entries' {
     Invoke-Dlss5StoreCase -Name 'store-trust-kept' -Body {
         param($Case)
-        $trust = New-Dlss5TrustFixture -Whole @{ 52 = ('a' * 64); $script:CandidateVersion = $script:CandidateIdentity.PublishedSha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+        $trust = New-Dlss5TrustFixture -Whole @{ '52-1' = ('a' * 64); $script:CandidateVersion = $script:CandidateIdentity.PublishedSha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
         $null = Write-Dlss5TestStoreNotes -Notes $trust.Notes
         $lock = Enter-PluriBotBootstrapLock
         try {
             $current = Read-PluriBotEngineFile
             $dropped = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-            foreach ($key in $current.Notes.Keys) { if ($key -cne 'bootstrap_checksum.52') { $dropped[$key] = $current.Notes[$key] } }
+            foreach ($key in $current.Notes.Keys) { if ($key -cne 'release_trust.52-1') { $dropped[$key] = $current.Notes[$key] } }
             Assert-Dlss5Throws { Write-PluriBotEngineFileNotes -Notes $dropped -Current $current } ([IO.InvalidDataException]) 'An engine file write dropped a trust entry.'
             $changed = Read-Dlss5TestStoreNotes
-            $changed['bootstrap_engine_checksum.' + $script:CandidateVersion] = ('9' * 64)
+            $changed['engine_trust.' + $script:CandidateVersion] = ('9' * 64)
             Assert-Dlss5Throws { Write-PluriBotEngineFileNotes -Notes $changed -Current $current } ([IO.InvalidDataException]) 'An engine file write changed a trust entry.'
         }
         finally { Exit-PluriBotBootstrapLock $lock }
         $hardware = Get-PluriBotHardwareSnapshot -GpuProbe { [pscustomobject]@{ Status = 'not-found'; Path = ''; Evidence = 'none'; Gpu = $null } }
         $null = Update-PluriBotEngineHardware -Identity $script:CandidateIdentity -Hardware $hardware
         $engine = Read-Dlss5TestStoreNotes
-        Assert-Dlss5True ($engine['bootstrap_checksum.52'] -ceq ('a' * 64) -and $engine['bootstrap_engine_checksum.' + $script:CandidateVersion] -ceq $script:CandidateIdentity.EngineSha256 -and $engine['gpu_probe_status'] -ceq 'not-found') 'The hardware snapshot write did not keep every trust entry.'
+        Assert-Dlss5True ($engine['release_trust.52-1'] -ceq ('a' * 64) -and $engine['engine_trust.' + $script:CandidateVersion] -ceq $script:CandidateIdentity.EngineSha256 -and $engine['gpu_probe_status'] -ceq 'not-found') 'The hardware snapshot write did not keep every trust entry.'
     }
 }
 
@@ -712,7 +695,9 @@ Invoke-Dlss5Case 'store first session and first hardware probe on a v52 machine 
     # live-input: asserts on what this machine's hardware and display probes returned, not a fixture.
     foreach ($kind in @('session', 'probe')) {
         $fixture = New-Dlss5IsolatedLaunchFixture -Name ('store-v52-machine-' + $kind)
-        $notes = (New-Dlss5TrustFixture -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.PublishedSha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }).Notes
+        # The trust is in the engine file; the machine notes hold the v52 hardware keys beside a legacy trust record.
+        Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+        $notes = New-Dlss5LegacyMachineNotes
         foreach ($pair in @(@('last_checked', '2026-01-01T00:00:00Z'), @('gpu', 'Old GPU'), @('hardware_constraints', 'user note'), @('display_topology_status', 'verified'), @('display.desk.alias', 'My Desk'), @('display.desk.observed_name', 'Old Monitor'), @('display.desk.connection', 'HDMI'), @('display.desk.resolution', '1920x1080'), @('display.desk.availability', 'active'))) { $notes[$pair[0]] = $pair[1] }
         New-Item -ItemType Directory -Force $fixture.MachineDirectory | Out-Null
         $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
@@ -812,7 +797,7 @@ Invoke-Dlss5Case 'store write channel accepts, clears and refuses values, keys a
     foreach ($bad in @('say "hi"', 'at 50%', "two`r`nlines", "tab`there", ('x' * 1025), ('caf' + [char]233))) { Assert-Dlss5True (-not (Test-PluriBotLocationValue $bad)) "A value that cannot be carried was accepted: [$bad]" }
     Assert-Dlss5True (Test-PluriBotLocationValue ('x' * 1024)) 'A value of 1024 characters was refused.'
     # An untrusted copy is refused before anything is read or written.
-    $untrusted = New-Dlss5IsolatedLaunchFixture -Name 'store-channel-untrusted'
+    $untrusted = New-Dlss5IsolatedLaunchFixture -Name 'store-channel-untrusted' -NoReleaseRecord
     $process = Invoke-Dlss5LocationChannel $untrusted @('transaction_status', 'stage 1')
     Assert-Dlss5True ($process.ExitCode -eq 4 -and $process.StandardError.Contains('not trusted')) "An untrusted copy was not refused: $($process.ExitCode) $($process.StandardError)"
     Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $untrusted.MachineDirectory 'engine')) $false 'An untrusted copy wrote into the engine store.'
