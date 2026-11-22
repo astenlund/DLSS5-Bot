@@ -89,6 +89,39 @@ Invoke-Dlss5Case 'configure project config grammar' {
     Assert-Dlss5Equal @((& $read $big).Target).Count 16 'The largest allowed target was refused.'
 }
 
+Invoke-Dlss5Case 'configure project config mission version and package file follow their grammar in both readings' {
+    $read = { param($Json, [bool]$Strict) ConvertFrom-PluriBotProjectConfig -Bytes (ConvertTo-Dlss5TestJsonBytes $Json) -Strict:$Strict }
+    foreach ($strict in @($false, $true)) {
+        $plain = & $read '{"mission_id":"x","rerun":false}' $strict
+        Assert-Dlss5True ($null -eq $plain.MissionVersion -and $plain.PackageFile -ceq 'Pluri-Bot.cmd' -and -not $plain.PackageFileDeclared) "An undeclared mission version or package file did not read as unknown and the default (strict: $strict)."
+        $dlss = & $read '{"mission_id":"dlss5","rerun":true}' $strict
+        Assert-Dlss5True ($dlss.PackageFile -ceq 'DLSS5-Bot.cmd' -and -not $dlss.PackageFileDeclared) "The dlss5 mission did not default to DLSS5-Bot.cmd (strict: $strict)."
+        $declared = & $read ('{"mission_id":"x","rerun":false,"mission_version":2147483647,"package_file":"Foo-Bot.v2_a.cmd"}') $strict
+        Assert-Dlss5True ($declared.MissionVersion -eq 2147483647 -and $declared.PackageFile -ceq 'Foo-Bot.v2_a.cmd' -and $declared.PackageFileDeclared) "A declared mission version or package file did not read (strict: $strict)."
+        Assert-Dlss5Equal (& $read ('{"mission_id":"x","rerun":false,"package_file":"' + ('a' * 60) + '.cmd"}') $strict).PackageFile (('a' * 60) + '.cmd') "A 60-character stem was refused (strict: $strict)."
+        foreach ($bad in @('0', '-1', '1.5', '"1"', 'null', '2147483648')) {
+            $message = $null
+            try { $null = & $read ('{"mission_id":"x","rerun":false,"mission_version":' + $bad + '}') $strict }
+            catch [FormatException] { $message = $_.Exception.Message }
+            Assert-Dlss5Equal $message 'PROJECT.json mission_version must be a positive whole number.' "Mission version $bad was not refused as such (strict: $strict)."
+        }
+        foreach ($bad in @('a/b.cmd', 'a\\b.cmd', '.cmd', '-a.cmd', 'a.CMD', 'a.bat', 'a', (('a' * 61) + '.cmd'), 'a b.cmd')) {
+            $message = $null
+            try { $null = & $read ('{"mission_id":"x","rerun":false,"package_file":"' + $bad + '"}') $strict }
+            catch [FormatException] { $message = $_.Exception.Message }
+            Assert-Dlss5Equal $message 'Invalid JSON field: package_file' "Package file $bad was not refused by its grammar (strict: $strict)."
+        }
+        foreach ($device in @('con.cmd', 'NUL.cmd', 'Com1.cmd', 'com0.cmd', 'lpt9.x.cmd')) {
+            $message = $null
+            try { $null = & $read ('{"mission_id":"x","rerun":false,"package_file":"' + $device + '"}') $strict }
+            catch [FormatException] { $message = $_.Exception.Message }
+            Assert-Dlss5Equal $message ('PROJECT.json package_file names a Windows device: ' + $device) "Package file $device was not refused as a device (strict: $strict)."
+        }
+    }
+    $written = ConvertFrom-PluriBotProjectConfig -Bytes (ConvertTo-PluriBotProjectConfigBytes (& $read '{"mission_id":"x","rerun":false,"mission_version":3}' $true)) -Strict
+    Assert-Dlss5True ($written.MissionVersion -eq 3 -and -not $written.PackageFileDeclared) 'A write added a package file the mission did not declare, or lost its mission version.'
+}
+
 Invoke-Dlss5Case 'configure project config writes read back as the same project' {
     $project = $script:CandidateIdentity.Project
     $bytes = ConvertTo-PluriBotProjectConfigBytes $project
