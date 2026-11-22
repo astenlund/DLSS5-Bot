@@ -62,7 +62,7 @@ function Invoke-Dlss5StoreCase {
     $game = Join-Path $gameParent 'Store Game'
     New-Item -ItemType Directory -Force (Join-Path $game 'bin') | Out-Null
     [IO.File]::WriteAllBytes((Join-Path (Join-Path $game 'bin') 'game.exe'), [byte[]](1))
-    $package = Join-Path $game 'DLSS5-ADDER.cmd'
+    $package = Join-Path $game 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllBytes($package, $script:CandidateBytes)
     $storeBody = $Body
 
@@ -78,7 +78,7 @@ function Invoke-Dlss5TestLocationStep {
     # The session's read-only location checks and its migration step for the record, as a DLSS session runs them.
     $location = Get-PluriBotLocationIdentity -PackagePath $Package
     $identity = Get-GameIdentity -Dir (Split-Path -Parent $Package)
-    $plan = Get-PluriBotSessionLocationPlan -Location $location -GameIdentity $identity -GameNotes $GameNotes -GameNotesPath (Join-Path (Split-Path -Parent $Package) 'DLSS5-ADDER.md')
+    $plan = Get-PluriBotSessionLocationPlan -Location $location -GameIdentity $identity -GameNotes $GameNotes -GameNotesPath (Join-Path (Split-Path -Parent $Package) 'DLSS5-Bot.md')
     $result = Update-PluriBotSessionLocationRecord -Location $location -GameIdentity $identity -Plan $plan -Timestamp ((Get-Date).ToString('o'))
 
     return [pscustomobject]@{ Location = $location; Identity = $identity; Plan = $plan; Result = $result }
@@ -119,7 +119,7 @@ function Invoke-Dlss5LocationChannel {
     return Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments (@('/d', '/c', $Fixture.Updater, '--internal-location-set') + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Game -Environment @{ LOCALAPPDATA = $Fixture.LocalAppData }
 }
 
-$script:StorePromptStubLine = 'copy /b "%LOCALAPPDATA%\DLSS5-ADDER\prompts\dlss5-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul'
+$script:StorePromptStubLine = 'copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul'
 
 Invoke-Dlss5Case 'store engine file and location record round trip' {
     Invoke-Dlss5StoreCase -Name 'store-round-trip' -Body {
@@ -168,12 +168,12 @@ Invoke-Dlss5Case 'store location naming, collision refusal, and junction and cas
         $junction = Join-Path $Case.Root 'Junction'
         New-Item -ItemType Junction -Path $junction -Target $Case.Game | Out-Null
         try {
-            $through = Get-PluriBotLocationIdentity -PackagePath (Join-Path $junction 'DLSS5-ADDER.cmd')
+            $through = Get-PluriBotLocationIdentity -PackagePath (Join-Path $junction 'DLSS5-Bot.cmd')
             Assert-Dlss5True ($through.Path -ceq $location.Path -and $through.Hash -ceq $location.Hash) 'A junction to the folder gave another location.'
         }
         finally { Remove-Item -LiteralPath $junction -Force }
         $message = ''
-        try { $null = Get-PluriBotLocationIdentity -PackagePath (Join-Path (Join-Path $Case.Root 'Absent') 'DLSS5-ADDER.cmd') }
+        try { $null = Get-PluriBotLocationIdentity -PackagePath (Join-Path (Join-Path $Case.Root 'Absent') 'DLSS5-Bot.cmd') }
         catch [InvalidOperationException] { $message = $_.Exception.Message }
         Assert-Dlss5True $message.StartsWith('the location of ', [StringComparison]::Ordinal) "A folder that cannot be opened did not refuse: $message"
         # Another folder's record under this location's name refuses the session and is left as it is.
@@ -205,7 +205,7 @@ Invoke-Dlss5Case 'store case-only rename keeps the same record, with and without
                 if ($savedMarker.Length -gt 0) { $null = Update-PluriBotLocationRecord -Location $first.Location -Change { param($recordNotes) $recordNotes['transaction_status'] = $savedMarker } }
                 $renamed = Join-Path (Split-Path -Parent $Case.Game) 'STORE GAME'
                 [IO.Directory]::Move($Case.Game, $renamed)
-                $package = Join-Path $renamed 'DLSS5-ADDER.cmd'
+                $package = Join-Path $renamed 'DLSS5-Bot.cmd'
                 $location = Get-PluriBotLocationIdentity -PackagePath $package
                 Assert-Dlss5True ($location.Hash -ceq $first.Location.Hash -and $location.Path -cne $first.Location.Path -and $location.FolderName -cne $first.Location.FolderName) 'The case-only rename did not change the path and encoding while keeping the hash.'
                 $second = Invoke-Dlss5TestLocationStep -Package $package
@@ -233,9 +233,9 @@ Invoke-Dlss5Case 'store case-only rename keeps the same record, with and without
         Assert-Dlss5True ($first.Location.Path.Length -gt 80) 'The scratch path is too short for the long case.'
         $renamed = Join-Path (Split-Path -Parent $Case.Game) 'store game'
         [IO.Directory]::Move($Case.Game, $renamed)
-        $location = Get-PluriBotLocationIdentity -PackagePath (Join-Path $renamed 'DLSS5-ADDER.cmd')
+        $location = Get-PluriBotLocationIdentity -PackagePath (Join-Path $renamed 'DLSS5-Bot.cmd')
         Assert-Dlss5Equal $location.FolderName $first.Location.FolderName 'A case change beyond 80 characters changed the encoding.'
-        $null = Invoke-Dlss5TestLocationStep -Package (Join-Path $renamed 'DLSS5-ADDER.cmd')
+        $null = Invoke-Dlss5TestLocationStep -Package (Join-Path $renamed 'DLSS5-Bot.cmd')
         Assert-Dlss5Equal (Get-PluriBotLocationState -Location $location).Record.Notes['location_path'] $location.Path 'A case change beyond 80 characters did not update location_path.'
         Assert-Dlss5Equal @(Get-PluriBotLocationFolders).Count 1 'A case change beyond 80 characters left another record.'
     }
@@ -258,7 +258,7 @@ Invoke-Dlss5Case 'store unreadable location folder or final path refuses the ses
         Assert-Dlss5True ($output.Contains('Refused: the location of ' + $Case.Game + ' could not be identified') -and $output.Contains('Nothing was written.')) "The refusal did not name the folder: $output"
         Assert-Dlss5True (-not $observed.Ran) 'The session ran without its location identity.'
         Assert-Dlss5Equal (Test-Path -LiteralPath (Get-PluriBotStorePath 'engine')) $false 'A refused session wrote into the engine store.'
-        Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $Case.Game 'DLSS5-ADDER.md')) $false 'A refused session wrote game notes.'
+        Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $Case.Game 'DLSS5-Bot.md')) $false 'A refused session wrote game notes.'
     }
 }
 
@@ -301,7 +301,7 @@ Invoke-Dlss5Case 'store lock order, timeouts and abandoned mutexes fail closed' 
         $step = Invoke-Dlss5TestLocationStep -Package $Case.Package
         $recordPath = (Get-PluriBotLocationState -Location $step.Location).RecordPath
         $before = [IO.File]::ReadAllBytes($recordPath)
-        $mutexName = 'Local\DLSS5-ADDER-LOCATION-' + $step.Location.Hash
+        $mutexName = 'Local\Pluri-Bot-LOCATION-' + $step.Location.Hash
         # The location mutex held by another process times out and writes nothing.
         $ready = Join-Path $Case.Root 'mutex-ready'
         $helper = Join-Path $Case.Root 'hold-mutex.ps1'
@@ -541,7 +541,7 @@ Invoke-Dlss5Case 'store game notes migration covers every state' {
     Invoke-Dlss5StoreCase -Name 'store-notes-migration' -Body {
         param($Case)
         $step = Invoke-Dlss5TestLocationStep -Package $Case.Package
-        $notesPath = Join-Path $Case.Game 'DLSS5-ADDER.md'
+        $notesPath = Join-Path $Case.Game 'DLSS5-Bot.md'
         $write = {
             param([string]$Marker, [string]$Fingerprint)
             $notes = New-Dlss5GameNotesFixture
@@ -633,7 +633,7 @@ Invoke-Dlss5Case 'store task session writes the location record without touching
 Invoke-Dlss5Case 'store transaction conflict refuses, including a pair arriving through a moved directory' {
     Invoke-Dlss5StoreCase -Name 'store-conflict' -Body {
         param($Case)
-        $notesPath = Join-Path $Case.Game 'DLSS5-ADDER.md'
+        $notesPath = Join-Path $Case.Game 'DLSS5-Bot.md'
         $identity = Get-GameIdentity -Dir $Case.Game
         $location = Get-PluriBotLocationIdentity -PackagePath $Case.Package
         $notes = New-Dlss5GameNotesFixture
@@ -973,7 +973,7 @@ Invoke-Dlss5Case 'store menu lists the engine store and removes orphaned, unread
             Invoke-Dlss5PackageInteraction -Name ('store-menu-' + $variant[0]) -Bytes ([byte[]]$variant[1]) -Action {
                 param($PackagePath, $Game)
                 $path = $PackagePath
-                if ($variant[0] -ceq 'slot') { $path = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'; [IO.File]::WriteAllBytes($path, [byte[]]$variant[1]) }
+                if ($variant[0] -ceq 'slot') { $path = Get-PluriBotStorePath 'DLSS5-Bot.cmd'; [IO.File]::WriteAllBytes($path, [byte[]]$variant[1]) }
                 $orphan = Write-Dlss5TestLocationRecord -LocationPath 'C:\Gone\Slot Game' -Fields @{ folder_token = ('e' * 48); game_fingerprint = ('c' * 64); transaction_status = 'stage 1' }
                 $unreadable = Join-Path (Get-PluriBotLocationsDirectory) (Get-Dlss5TestLocationFolderName 'C:\Gone\Slot Broken')
                 New-Item -ItemType Directory -Force $unreadable | Out-Null

@@ -170,5 +170,5 @@ Invoke-Dlss5Case 'host-model wrapper rejects model without explicit host' {
     $process = Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $UpdaterPath, '--model', 'sol') -InputLines @() -WorkingDirectory $root -Environment @{ LOCALAPPDATA = $root; PLURI_BOT_AGENT_HOST = 'codex' }
     Assert-Dlss5Equal $process.ExitCode 4 'Missing host did not fail.'
     Assert-Dlss5True $process.StandardError.Contains('--model requires an explicit --host') 'Missing host diagnostic was lost.'
-    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $root 'DLSS5-ADDER'))) 'Invalid flags created machine state.'
+    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $root 'Pluri-Bot'))) 'Invalid flags created machine state.'
 }

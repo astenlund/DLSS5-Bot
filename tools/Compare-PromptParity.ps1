@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Baseline, [string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'), [Parameter(Mandatory)][string]$PairsFile)
+param([Parameter(Mandatory)][string]$Baseline, [string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [Parameter(Mandatory)][string]$PairsFile)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -33,7 +33,7 @@ function Get-Normalized([string]$Text, [bool]$IsCandidate) {
     $result = [regex]::Replace($result, 'bootstrap_engine_sha256: [0-9a-f]{64}\r\nmission_sha256: [0-9a-f]{64}', 'BOOTSTRAP-IDENTITY')
     $result = [regex]::Replace($result, 'bootstrap_version: [0-9]+', 'bootstrap_version: VERSION')
 
-    return [regex]::Replace($result, 'dlss5-agent-sections-[0-9a-f]{32}', 'dlss5-agent-sections-ID')
+    return [regex]::Replace($result, '(?:dlss5|pluri-bot)-agent-sections-[0-9a-f]{32}', 'agent-sections-ID')
 }
 
 $failures = 0

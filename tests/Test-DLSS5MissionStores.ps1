@@ -46,7 +46,7 @@ function New-Dlss5StoreLaunchFixture {
     param([Parameter(Mandatory=$true)][string]$Name, [Parameter(Mandatory=$true)][byte[]]$Bytes, [string[]]$StubBody = @())
 
     $fixture = New-Dlss5IsolatedLaunchFixture -Name $Name -StubBody $StubBody
-    [IO.File]::WriteAllBytes($fixture.Updater, $Bytes)
+    Set-Dlss5FixturePackage $fixture $Bytes
     Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
 
     return $fixture
@@ -140,7 +140,7 @@ Invoke-Dlss5Case 'mission stores placeholders follow the declared slots, and the
 Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and free-form rules list each store with its protocol' {
     $render = { param([string[]]$Slots) Get-PluriBotKeyedStoreRules -Slots $Slots -EngineFilePath 'C:\Store\engine\ENGINE.md' }
     $all = & $render @('target', 'machine', 'knowledge')
-    foreach ($expected in @('any of the three notes files', 'All three files require', 'between game, machine, and shared-project ownership.', 'Local\DLSS5-ADDER-MACHINE-NOTES', ' Game notes', 'do not use the machine mutex', 'remove them. Current trust is in the engine file C:\Store\engine\ENGINE.md. The engine file')) { Assert-Dlss5True ($all.Contains($expected)) "The full rules lack: $expected" }
+    foreach ($expected in @('any of the three notes files', 'All three files require', 'between game, machine, and shared-project ownership.', 'Local\Pluri-Bot-MACHINE-NOTES', ' Game notes', 'do not use the machine mutex', 'remove them. Current trust is in the engine file C:\Store\engine\ENGINE.md. The engine file')) { Assert-Dlss5True ($all.Contains($expected)) "The full rules lack: $expected" }
     $two = & $render @('target', 'knowledge')
     Assert-Dlss5True ($two.Contains('either of the two notes files') -and $two.Contains('Both files require') -and $two.Contains('between game and shared-project ownership.')) "The two-store rules were wrong: $two"
     Assert-Dlss5True (-not $two.Contains('.bootstrap.lock') -and -not $two.Contains('bootstrap_ keys') -and -not $two.Contains('machine mutex')) "The rules named the undeclared machine notes: $two"
@@ -165,9 +165,9 @@ Invoke-Dlss5Case 'mission stores keyed rules name only the declared stores, and 
         Assert-Dlss5Equal $stores[0].Path (Join-Path $Game 'note-taker.notes.md') 'The target store is not beside the package.'
         Assert-Dlss5Equal $stores[1].Path (Get-PluriBotStorePath 'missions\note-taker\MACHINE.md') 'The machine store is not in the mission folder.'
         Assert-Dlss5Equal $stores[0].Mutex '' 'A target store took a mutex.'
-        Assert-Dlss5Equal $stores[1].Mutex 'Local\DLSS5-ADDER-STORE-note-taker-machine' 'The machine store took the wrong mutex.'
+        Assert-Dlss5Equal $stores[1].Mutex 'Local\Pluri-Bot-STORE-note-taker-machine' 'The machine store took the wrong mutex.'
         $rules = Get-PluriBotStoreRulesText -Stores $stores
-        foreach ($expected in @($stores[0].Path, $stores[1].Path, 'Read each store at the start', 'at most 1 MiB', 'create-new semantics', 'retain the candidate', 'hold the named mutex Local\DLSS5-ADDER-STORE-note-taker-machine')) { Assert-Dlss5True ($rules.Contains($expected)) "The free-form rules lack: $expected" }
+        foreach ($expected in @($stores[0].Path, $stores[1].Path, 'Read each store at the start', 'at most 1 MiB', 'create-new semantics', 'retain the candidate', 'hold the named mutex Local\Pluri-Bot-STORE-note-taker-machine')) { Assert-Dlss5True ($rules.Contains($expected)) "The free-form rules lack: $expected" }
         Assert-Dlss5True (-not $rules.Contains('### key: value')) 'The free-form rules carry the keyed grammar.'
     }
 }
@@ -228,16 +228,16 @@ Invoke-Dlss5Case 'mission stores seed a missing free-form store, refuse a damage
         $subjects = [Collections.Generic.List[string]]::new()
         function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $used.Add($MutexName); $subjects.Add($LockSubject); return & $Action }
         Initialize-PluriBotMissionStores -Stores $stores -MissionId 'note-taker'
-        Assert-Dlss5Equal ($used -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'Only the knowledge store should take its mutex.'
+        Assert-Dlss5Equal ($used -join ',') 'Local\Pluri-Bot-STORE-note-taker-knowledge' 'Only the knowledge store should take its mutex.'
         Assert-Dlss5Equal ($subjects -join ',') ('knowledge store (' + $stores[1].Path + ')') 'A lock failure would not name the store path.'
         $used.Clear()
         Assert-PluriBotMissionStoresAfterSession -Stores $stores
-        Assert-Dlss5Equal ($used -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'The check after the session did not take the store mutex.'
+        Assert-Dlss5Equal ($used -join ',') 'Local\Pluri-Bot-STORE-note-taker-knowledge' 'The check after the session did not take the store mutex.'
     }
 }
 
 Invoke-Dlss5Case 'mission stores launch a plain mission with one granted folder, and exit 5 for a damaged store before or after the session' {
-    $prompt = 'if defined DLSS5_TEST_PROMPT_CAPTURE_PATH for /d %%F in ("%LOCALAPPDATA%\DLSS5-ADDER\missions\note-taker\prompts\dlss5-agent-sections-*") do copy /b "%%~fF\dlss5-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul'
+    $prompt = 'if defined DLSS5_TEST_PROMPT_CAPTURE_PATH for /d %%F in ("%LOCALAPPDATA%\Pluri-Bot\missions\note-taker\prompts\pluri-bot-agent-sections-*") do copy /b "%%~fF\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul'
     $damage = 'if defined DLSS5_TEST_DAMAGE_PATH echo broken> "%DLSS5_TEST_DAMAGE_PATH%.lf" & if defined DLSS5_TEST_DAMAGE_PATH del "%DLSS5_TEST_DAMAGE_PATH%"'
     $fixture = New-Dlss5StoreLaunchFixture -Name 'mission-stores-plain' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form","machine":"free-form"}') -StubBody @($script:StoreArgsStubLine, $prompt, $damage)
     $argsPath = Join-Path $fixture.Root 'args.txt'
@@ -252,7 +252,7 @@ Invoke-Dlss5Case 'mission stores launch a plain mission with one granted folder,
     $text = Read-Dlss5PromptCapture $capture
     Assert-Dlss5True ($text.Contains('Mission memory stores.') -and $text.Contains((Join-Path $grant 'MACHINE.md')) -and $text.Contains((Join-Path $fixture.Game 'note-taker.notes.md'))) "The prompt did not list the stores: $text"
     Assert-Dlss5True ((Test-Path -LiteralPath (Join-Path $grant 'MACHINE.md')) -and (Test-Path -LiteralPath (Join-Path $fixture.Game 'note-taker.notes.md'))) 'The stores were not seeded.'
-    Assert-Dlss5Equal @(Get-ChildItem -LiteralPath (Join-Path $grant 'prompts') -Filter 'dlss5-agent-sections-*' -ErrorAction SilentlyContinue).Count 0 'The prompt files were left behind.'
+    Assert-Dlss5Equal @(Get-ChildItem -LiteralPath (Join-Path $grant 'prompts') -Filter 'pluri-bot-agent-sections-*' -ErrorAction SilentlyContinue).Count 0 'The prompt files were left behind.'
     Assert-Dlss5True (-not (Get-Dlss5LaunchStatus $fixture).armed) 'A successful run did not disarm.'
     # A store the agent leaves damaged fails the run, which stays armed.
     $target = Join-Path $fixture.Game 'note-taker.notes.md'
@@ -271,7 +271,7 @@ Invoke-Dlss5Case 'mission stores launch a plain mission with one granted folder,
     $alone = New-Dlss5StoreLaunchFixture -Name 'mission-stores-target-only' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form"}') -StubBody @($script:StoreArgsStubLine)
     $aloneArgs = Join-Path $alone.Root 'args.txt'
     Assert-Dlss5Equal (Invoke-Dlss5StoreExecute -Fixture $alone -Environment @{ DLSS5_TEST_ARGS_PATH = $aloneArgs }).ExitCode 0 'The target-only session failed.'
-    Assert-Dlss5True ([IO.File]::ReadAllText($aloneArgs) -match '--add-dir "?[^"]*dlss5-agent-sections-[0-9a-f]{32}') 'A target-only mission lost its launch folder grant.'
+    Assert-Dlss5True ([IO.File]::ReadAllText($aloneArgs) -match '--add-dir "?[^"]*pluri-bot-agent-sections-[0-9a-f]{32}') 'A target-only mission lost its launch folder grant.'
     # A session with a command-line task seeds the stores too.
     $tasked = New-Dlss5StoreLaunchFixture -Name 'mission-stores-plain-task' -Bytes (New-Dlss5FreeFormPackageBytes -Stores '{"target":"free-form","machine":"free-form"}')
     $run = Invoke-Dlss5StoreExecute -Fixture $tasked -Task @('just look around')
@@ -311,7 +311,7 @@ Invoke-Dlss5Case 'mission stores leave an undeclared slot of a DLSS session alon
     $noMachine = New-Dlss5StoreLaunchFixture -Name 'mission-stores-no-machine' -Bytes (New-Dlss5DeclaredDlssBytes -Slots @('target', 'knowledge') -Checks @()) -StubBody @($promptLine, $damageMachine)
     $capture = Join-Path $noMachine.Root 'prompt.txt'
     Assert-Dlss5Equal (Invoke-Dlss5StoreExecute -Fixture $noMachine -Environment @{ DLSS5_TEST_PROMPT_CAPTURE_PATH = $capture }).ExitCode 0 'The session without a machine store failed.'
-    Assert-Dlss5True (-not (Read-Dlss5PromptCapture $capture).Contains('DLSS5-ADDER-MACHINE-NOTES')) 'The prompt named the undeclared machine notes lock.'
+    Assert-Dlss5True (-not (Read-Dlss5PromptCapture $capture).Contains('Pluri-Bot-MACHINE-NOTES')) 'The prompt named the undeclared machine notes lock.'
     # The end of a session does not read back an undeclared store, so notes the agent damaged do not fail the run.
     $run = Invoke-Dlss5StoreExecute -Fixture $noMachine -Environment @{ DLSS5_TEST_MACHINE_NOTES_PATH = (Join-Path $noMachine.MachineDirectory 'DLSS5_MACHINE_NOTES.md') }
     Assert-Dlss5Equal $run.ExitCode 0 "Damaged notes of an undeclared store failed the run: $($run.StandardOutput) $($run.StandardError)"
@@ -454,7 +454,7 @@ Invoke-Dlss5Case 'mission stores notes validation reports pass, finding and dama
         $run = & $validate $fixture $arguments
         Assert-Dlss5True ($run.Process.ExitCode -eq 2 -and $run.Process.StandardError.Contains('Nothing was checked.') -and $run.Lines -eq 0) "The check accepted [$($arguments -join '] [')]: $($run.Process.ExitCode) $($run.Process.StandardOutput) $($run.Process.StandardError)"
     }
-    $slot = Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'
+    $slot = Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'
     if (-not (Test-Path -LiteralPath $slot)) { Copy-Item -LiteralPath $fixture.Updater -Destination $slot }
     $run = & $validate $fixture @() $slot
     Assert-Dlss5True ($run.Process.ExitCode -eq 2 -and $run.Process.StandardError.Contains('Nothing was checked.') -and $run.Lines -eq 0) "The shared copy ran the check: $($run.Process.ExitCode) $($run.Process.StandardOutput) $($run.Process.StandardError)"
@@ -559,7 +559,7 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
             $utf8 = [Text.UTF8Encoding]::new($false)
             $machinePath = Get-PluriBotMachineNotesPath
             $knowledgePath = Get-PluriBotProjectKnowledgePath
-            $gameNotesPath = Join-Path $Game 'DLSS5-ADDER.md'
+            $gameNotesPath = Join-Path $Game 'DLSS5-Bot.md'
             $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('Escape')
             Invoke-PluriBotStoreMenu -Path $PackagePath
             $output = Get-Dlss5ConsoleText
@@ -588,7 +588,7 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
                 function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $keyedLocks.Add($MutexName); return & $Action }
                 Invoke-PluriBotStoreMenu -Path $PackagePath
             }
-            Assert-Dlss5Equal ($keyedLocks -join ',') 'Local\DLSS5-ADDER-MACHINE-NOTES,Local\DLSS5-ADDER-PROJECT-KNOWLEDGE' 'A keyed Clear did not take its store mutex.'
+            Assert-Dlss5Equal ($keyedLocks -join ',') 'Local\Pluri-Bot-MACHINE-NOTES,Local\Pluri-Bot-PROJECT-KNOWLEDGE' 'A keyed Clear did not take its store mutex.'
             $output = Get-Dlss5ConsoleText
             Assert-Dlss5True ($output.Contains('Cleared ' + $gameNotesPath + '.') -and $output.Contains('Cleared ' + $machinePath + '.') -and $output.Contains('Cleared ' + $knowledgePath + '.')) "A Clear was not reported: $output"
             $clearedGame = Read-PluriBotNotesFile -Path $gameNotesPath -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker
@@ -670,7 +670,7 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
                 function Invoke-PluriBotMachineNotesLocked { param([string]$MutexName, [TimeSpan]$Timeout, [scriptblock]$Action, [string]$LockSubject) $locked.Add($MutexName); return & $Action }
                 Clear-PluriBotMissionStore -Path $PackagePath -Store $stores[1]
             }
-            Assert-Dlss5Equal ($locked -join ',') 'Local\DLSS5-ADDER-STORE-note-taker-knowledge' 'Clear did not take the store mutex.'
+            Assert-Dlss5Equal ($locked -join ',') 'Local\Pluri-Bot-STORE-note-taker-knowledge' 'Clear did not take the store mutex.'
             Assert-Dlss5Equal ([IO.File]::ReadAllText($stores[1].Path)) "# note-taker: knowledge store`r`n" 'Clear did not reset the store with a mutex.'
             # Another process holding the folder refuses before the question.
             $holder = Start-Dlss5GuardHolder -Package $PackagePath -LocalAppData (Join-Path $root 'localappdata')
@@ -688,7 +688,7 @@ Invoke-Dlss5Case 'mission stores view lists and opens the declared stores, and C
         $slotRoot = Join-Path $script:ScratchRoot 'mission-stores-slot'
         Invoke-Dlss5WithLocalAppData -Path (Join-Path $slotRoot 'localappdata') -Action {
             New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
-            $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+            $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
             [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
             $saved = $script:PluriBotExecutingIdentity
             $script:PluriBotExecutingIdentity = $script:CandidateIdentity

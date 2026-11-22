@@ -1,4 +1,4 @@
-param([string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'), [string[]]$Hosts = @('claude', 'codex'), [string]$RecordDirectory = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records\probes'))
+param([string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [string[]]$Hosts = @('claude', 'codex'), [string]$RecordDirectory = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records\probes'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -36,8 +36,8 @@ foreach ($hostName in $Hosts) {
     $root = Join-Path $scratchRoot $hostName
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
     $game = Join-Path $root 'game'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'localappdata\DLSS5-ADDER'), $game
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'localappdata\Pluri-Bot'), $game
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     $env:LOCALAPPDATA = Join-Path $root 'localappdata'
     $env:PLURI_BOT_AGENT_HOST = $commands[0].Source
     try {
@@ -53,7 +53,7 @@ foreach ($hostName in $Hosts) {
         $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $ancestorHash; Update = $update; Records = [object[]]@() }
         $copy = Set-PluriBotPackageSections -Bytes $candidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $edited); STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($packagePath, $copy)
-        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $candidateBytes)
+        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $candidateBytes)
         $lock = Enter-PluriBotBootstrapLock
         try {
             Write-PluriBotImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256 })

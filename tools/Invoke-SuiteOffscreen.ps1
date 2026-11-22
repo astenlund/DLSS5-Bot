@@ -112,7 +112,7 @@ public static class Dlss5OffscreenDesktop
 
     public static int Run(string commandLine, string directory)
     {
-        string name = "dlss5-suite-" + Guid.NewGuid().ToString("N");
+        string name = "pluri-bot-suite-" + Guid.NewGuid().ToString("N");
         IntPtr desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
         if (desktop == IntPtr.Zero) { throw new System.ComponentModel.Win32Exception(); }
         IntPtr job = IntPtr.Zero;
@@ -205,6 +205,8 @@ function Restore-Dlss5ConsoleDelegation {
 
 # Only one runner may own the delegation record. A record found while holding this mutex can only come from a run
 # that was killed or whose restoration failed, so restoring it is safe; a live run makes this runner refuse to start.
+# The mutex keeps its old name with the console-delegation record it guards, so this runner and one on a branch before the rename still
+# exclude each other until the switchover moves that record.
 $runnerMutex = [Threading.Mutex]::new($false, 'Local\DLSS5-ADDER-SUITE-RUNNER')
 try { $owned = $runnerMutex.WaitOne(0) }
 catch [Threading.AbandonedMutexException] { $owned = $true }

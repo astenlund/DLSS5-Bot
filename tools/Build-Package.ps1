@@ -15,7 +15,7 @@ $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $pin = Get-Content -LiteralPath (Join-Path $repository 'engine\pin.json') -Raw | ConvertFrom-Json
 $engine = Join-Path $OutputDirectory 'engine.cmd'
-$package = Join-Path $OutputDirectory 'DLSS5-ADDER.cmd'
+$package = Join-Path $OutputDirectory 'DLSS5-Bot.cmd'
 # The output folder is prepared only after every refusal of the inputs, so such a refused build leaves the previous build's files as they
 # were; the checks of the assembled package below run after it, and a failure there leaves no complete build.
 $prepareOutput = {
@@ -69,7 +69,7 @@ if ($source.kind -ceq 'pin' -and $identity.Version -ne [int]$pin.engine_version)
 $missionStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- mission-dlss5)
 if ($LASTEXITCODE -ne 0) { throw "Git cannot read the status of $repository" }
 $utf8 = [Text.UTF8Encoding]::new($false)
-[IO.File]::WriteAllText($package + '.sha256', $identity.Sha256 + '  DLSS5-ADDER.cmd' + "`n", $utf8)
+[IO.File]::WriteAllText($package + '.sha256', $identity.Sha256 + '  DLSS5-Bot.cmd' + "`n", $utf8)
 $record = [ordered]@{ engine_version = $identity.Version; engine_sha256 = $engineSha256; mission_version = $identity.MissionVersion; mission_sha256 = $identity.MissionSha256; package_sha256 = $identity.Sha256; package_kind = $kind; mission_clean = ($missionStatus.Count -eq 0); engine_source = $source }
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'build-record.json'), ($record | ConvertTo-Json) + "`n", $utf8)
 "engine version $($identity.Version) sha256 $engineSha256 from $($source.kind)"

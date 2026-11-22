@@ -136,7 +136,7 @@ Invoke-Dlss5Case 'remove refuses the mission itself, the seed, a missing or repe
     }
     Invoke-Dlss5PackageInteraction -Name 'remove-slot' -Bytes (New-Dlss5RemovablePackageBytes) -Action {
         param($PackagePath)
-        $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+        $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
         $slotBytes = [IO.File]::ReadAllBytes($PackagePath)
         [IO.File]::WriteAllBytes($slot, $slotBytes)
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
@@ -156,7 +156,7 @@ Invoke-Dlss5Case 'remove menu ticks and unticks files, asks before writing and i
         $null = Invoke-PluriBotMenu -Path $PackagePath
         $text = Get-Dlss5ConsoleText
         Assert-Dlss5True ($text.Contains('[r] Remove mission files') -and $text.Contains('INSTRUCTIONS.extra.md (ticked)') -and $text.Contains('The seed is removed through Configure''s Remove seed, so it is not listed here.')) "The removal menu was not shown as expected: $text"
-        Assert-Dlss5True ($text.Contains('Remove these files from DLSS5-ADDER.cmd? The package will be disarmed and its test records removed.') -and $text.Contains('Removed: INSTRUCTIONS.extra.md, TEST.other.ps1')) "The removal was not confirmed and reported: $text"
+        Assert-Dlss5True ($text.Contains('Remove these files from DLSS5-Bot.cmd? The package will be disarmed and its test records removed.') -and $text.Contains('Removed: INSTRUCTIONS.extra.md, TEST.other.ps1')) "The removal was not confirmed and reported: $text"
         $after = Get-Dlss5PackageIdentityAt $PackagePath
         Assert-Dlss5True (-not $after.MissionFiles.Contains('INSTRUCTIONS.extra.md') -and -not $after.MissionFiles.Contains('TEST.other.ps1') -and $after.MissionFiles.Contains('TEST.unit.ps1') -and $after.MissionFiles.Contains('SEED.json')) 'The menu removed the wrong files.'
     }

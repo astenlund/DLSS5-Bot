@@ -1,6 +1,6 @@
 ## Settings research and A/B optimization
 
-This file extends operating rules 2 (settings research) and 6 (verification) of the DLSS 5 ADDER operating prompt, and every rule of that prompt still applies.
+This file extends operating rules 2 (settings research) and 6 (verification) of the DLSS5-Bot operating prompt, and every rule of that prompt still applies.
 
 Version 23 removes the request to rank image quality, temporal stability, performance, latency, and VRAM as abstract priorities.
 

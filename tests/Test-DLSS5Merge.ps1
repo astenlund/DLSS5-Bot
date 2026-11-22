@@ -36,7 +36,7 @@ function Initialize-Dlss5MergeMachine {
 
     # Trust for the candidate, the candidate as the shared copy holding the offered mission, and the ancestor kept on this machine.
     Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
-    if (-not $NoSlot) { [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $script:CandidateBytes) }
+    if (-not $NoSlot) { [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $script:CandidateBytes) }
     if (-not $NoAncestor) { Save-PluriBotMissionAncestor -Files $script:MergeAncestorFiles -MissionHash $script:MergeAncestorHash }
 }
 
@@ -99,7 +99,7 @@ function Invoke-Dlss5MergeWithAgent {
     function Start-PluriBotAgentProcess {
         param($Info)
         $scratch = $Info.WorkingDirectory
-        $prompt = @(Get-ChildItem -LiteralPath $scratch -File -Filter 'dlss5-agent-prompt-*.md')
+        $prompt = @(Get-ChildItem -LiteralPath $scratch -File -Filter 'pluri-bot-agent-prompt-*.md')
         $script:MergeSeen = [pscustomobject]@{
             Scratch = $scratch
             Folders = [string[]]@(Get-ChildItem -LiteralPath $scratch -Directory | ForEach-Object { $_.Name } | Sort-Object)
@@ -284,7 +284,7 @@ Invoke-Dlss5Case 'merge writes the confirmed result with the .bkp, the release''
     Assert-Dlss5True (Test-Dlss5MergeInputFolder -Folder $seen.Inputs['release'] -Mission $script:CandidateIdentity.MissionFiles) 'The release input folder is not the release''s mission.'
     Assert-Dlss5True (Test-Dlss5MergeInputFolder -Folder $seen.Inputs['ancestor'] -Mission $script:MergeAncestorFiles) 'The ancestor input folder is not the kept ancestor.'
     Assert-Dlss5True ($seen.Prompt.Contains('(the common ancestor)') -and $seen.Prompt.Contains('Never write SEED.json') -and $seen.Prompt.Contains('at most 40 characters') -and $seen.Prompt.Contains('larger than 2 MiB')) "The prompt did not name the ancestor, the seed rule or the file limits: $($seen.Prompt)"
-    Assert-Dlss5True ($seen.Refusal.Contains('another DLSS 5 ADDER mission merge is running') -and $seen.Refusal.Contains('host claude')) "The guard did not name the merge and its host: $($seen.Refusal)"
+    Assert-Dlss5True ($seen.Refusal.Contains('another DLSS5-Bot mission merge is running') -and $seen.Refusal.Contains('host claude')) "The guard did not name the merge and its host: $($seen.Refusal)"
     $after = $result.After
     Assert-Dlss5True ($after.State.MissionEdited -and $after.State.ReplacedMissionHash -ceq $script:CandidateIdentity.MissionSha256 -and $null -eq $after.State.Update -and -not $after.State.Armed -and (Get-PluriBotStateRecords $after.State).Count -eq 0) 'The merge did not leave an edited, disarmed copy with the release''s mission as the replaced one.'
     Assert-Dlss5True ((Test-PluriBotByteEquality -Left ([byte[]]$after.MissionFiles['INSTRUCTIONS.cleanup-boundary.md']) -Right $script:MergeEdit) -and (Test-PluriBotByteEquality -Left ([byte[]]$after.MissionFiles['INSTRUCTIONS.settings-optimization.md']) -Right ([byte[]]$script:CandidateIdentity.MissionFiles['INSTRUCTIONS.settings-optimization.md']))) 'The merged files were not written.'
@@ -391,7 +391,7 @@ Invoke-Dlss5Case 'merge refuses before the agent without the offered mission or 
         param($PackagePath)
         Initialize-Dlss5MergeMachine -NoSlot
         $noSlot = Invoke-Dlss5MergeWithAgent -PackagePath $PackagePath -Write $script:MergeWriteBoth
-        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $script:CandidateBytes)
+        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $script:CandidateBytes)
         $changed = New-Dlss5PackageVariant -Bytes $bytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = (Get-Dlss5MergeText 'Changed in another window.') })
         # Changed after the box was shown and before the merge starts: refused when the inputs are read, before any agent starts.
         [IO.File]::WriteAllBytes($PackagePath, $changed)
@@ -410,7 +410,7 @@ Invoke-Dlss5Case 'merge refuses before the agent without the offered mission or 
     $fixture = New-Dlss5GitFixture 'merge-tracked-backup'
     $backup = [Text.Encoding]::ASCII.GetBytes("a committed backup`r`n")
     [IO.File]::WriteAllBytes($fixture.Backup, $backup)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd.bkp')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd.bkp')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track only the backup')
     [IO.File]::WriteAllBytes($fixture.Updater, $bytes)
     $localAppData = Join-Path $fixture.Root 'LocalAppData'
@@ -427,7 +427,7 @@ Invoke-Dlss5Case 'merge refuses before the agent without the offered mission or 
         }
     }
     finally { $script:PluriBotExecutingIdentity = $saved.Identity; $script:PluriBotStartup = $saved.Startup; $script:PluriBotExecutingEngineSha256 = $saved.Engine; $script:PluriBotConsole = $saved.Console }
-    Assert-Dlss5True ($tracked.Message.Contains('Merging keeps your edited file as DLSS5-ADDER.cmd.bkp, but Git tracks that .bkp file') -and $null -eq $tracked.Seen) "A merge beside a tracked .bkp did not refuse before the agent: $($tracked.Message)"
+    Assert-Dlss5True ($tracked.Message.Contains('Merging keeps your edited file as DLSS5-Bot.cmd.bkp, but Git tracks that .bkp file') -and $null -eq $tracked.Seen) "A merge beside a tracked .bkp did not refuse before the agent: $($tracked.Message)"
     Assert-Dlss5True ((Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $bytes) -and (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Backup)) -Right $backup)) 'A refused merge changed the copy or the tracked .bkp.'
 }
 
@@ -524,7 +524,7 @@ Invoke-Dlss5Case 'merge names a failed prompt write apart from a host that could
         $write = & {
             function Write-PluriBotGuardedNewFile {
                 param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][AllowEmptyCollection()][byte[]]$Bytes, [switch]$GamePath)
-                if ([IO.Path]::GetFileName($Path).StartsWith('dlss5-agent-prompt-', [StringComparison]::Ordinal)) { throw [IO.IOException]::new('Injected prompt write failure.') }
+                if ([IO.Path]::GetFileName($Path).StartsWith('pluri-bot-agent-prompt-', [StringComparison]::Ordinal)) { throw [IO.IOException]::new('Injected prompt write failure.') }
 
                 return & $realWrite -Path $Path -Bytes $Bytes -GamePath:$GamePath
             }

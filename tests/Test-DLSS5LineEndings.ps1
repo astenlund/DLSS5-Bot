@@ -24,7 +24,7 @@ function Get-Dlss5TestOccurrences {
 function Assert-Dlss5NoReplacementLeftovers {
     param([Parameter(Mandatory=$true)][string]$Directory)
 
-    $leftovers = @(Get-ChildItem -LiteralPath $Directory -Force -File | Where-Object { $_.Name.StartsWith('.DLSS5-ADDER.cmd.', [StringComparison]::Ordinal) -or $_.Name -ceq 'DLSS5-ADDER.cmd.bkp' })
+    $leftovers = @(Get-ChildItem -LiteralPath $Directory -Force -File | Where-Object { $_.Name.StartsWith('.DLSS5-Bot.cmd.', [StringComparison]::Ordinal) -or $_.Name -ceq 'DLSS5-Bot.cmd.bkp' })
     Assert-Dlss5Equal $leftovers.Count 0 "The repair left files behind: $(@($leftovers | ForEach-Object Name) -join ', ')"
 }
 
@@ -34,12 +34,12 @@ function Assert-Dlss5RefusedAsDamaged {
     [IO.File]::WriteAllBytes($Fixture.Updater, $Bytes)
     $process = Invoke-Dlss5IsolatedLaunch -Fixture $Fixture -Arguments @('check the settings')
     Assert-Dlss5Equal $process.ExitCode 4 "The $Label copy ran: $($process.StandardOutput) $($process.StandardError)"
-    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-ADDER.cmd is damaged') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The $Label copy was not refused as damaged: $($process.StandardOutput) $($process.StandardError)"
+    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-Bot.cmd is damaged') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The $Label copy was not refused as damaged: $($process.StandardOutput) $($process.StandardError)"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Bytes) "The $Label copy was changed."
 }
 
 Invoke-Dlss5Case 'line endings an LF copy is rewritten to CRLF in place and relaunches itself with its task' {
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-lf' -StubBody @('if not defined DLSS5_TEST_PROMPT_CAPTURE_PATH exit /b 0', 'copy /b "%LOCALAPPDATA%\DLSS5-ADDER\prompts\dlss5-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul', 'exit /b 0')
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-lf' -StubBody @('if not defined DLSS5_TEST_PROMPT_CAPTURE_PATH exit /b 0', 'copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul', 'exit /b 0')
     $null = Set-Dlss5FixtureArmed $fixture
     $armed = [IO.File]::ReadAllBytes($fixture.Updater)
     [IO.File]::WriteAllBytes($fixture.Updater, (ConvertTo-Dlss5TestLfBytes $armed))
@@ -93,7 +93,7 @@ Invoke-Dlss5Case 'line endings mixed endings, a doubled final newline and a BOM 
 
 Invoke-Dlss5Case 'line endings an LF shared AppData copy is never repaired and stays damage' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'line-endings-slot') 'localappdata'
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-slot' -GameDirectory (Join-Path $localAppData 'DLSS5-ADDER')
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-slot' -GameDirectory (Join-Path $localAppData 'Pluri-Bot')
     Assert-Dlss5RefusedAsDamaged -Fixture $fixture -Bytes (ConvertTo-Dlss5TestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))) -Label 'shared LF'
 }
 
@@ -107,7 +107,7 @@ function New-Dlss5TrackedLfFixture {
     $fixture | Add-Member -NotePropertyName Published -NotePropertyValue ([IO.File]::ReadAllBytes($fixture.Updater))
     [IO.File]::WriteAllBytes($fixture.Updater, (ConvertTo-Dlss5TestLfBytes $fixture.Published))
     foreach ($arguments in @(@('init', '--quiet'), @('config', 'core.autocrlf', 'false'), @('config', 'user.name', 'DLSS5 Tests'), @('config', 'user.email', 'a.stenlund@gmail.com'))) { & git -C $fixture.Game @arguments | Out-Null }
-    & git -C $fixture.Game add -- 'DLSS5-ADDER.cmd' | Out-Null
+    & git -C $fixture.Game add -- 'DLSS5-Bot.cmd' | Out-Null
     & git -C $fixture.Game commit --quiet -m 'test: track the LF copy' | Out-Null
 
     return $fixture
@@ -118,8 +118,8 @@ function Assert-Dlss5TrackedRepair {
 
     Assert-Dlss5True ($Process.StandardOutput.Contains($script:LineEndingNotice) -and $Process.StandardOutput.Contains('commit that change')) "The repair of the tracked copy was not reported with its Git advice: $($Process.StandardOutput)"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Fixture.Published) 'The tracked copy is not the exact CRLF package.'
-    $status = @(& git -C $Fixture.Game status --porcelain -- 'DLSS5-ADDER.cmd')
-    Assert-Dlss5True ($status.Count -eq 1 -and $status[0] -ceq ' M DLSS5-ADDER.cmd') "Git does not see the repair as a plain modification: $($status -join ' | ')"
+    $status = @(& git -C $Fixture.Game status --porcelain -- 'DLSS5-Bot.cmd')
+    Assert-Dlss5True ($status.Count -eq 1 -and $status[0] -ceq ' M DLSS5-Bot.cmd') "Git does not see the repair as a plain modification: $($status -join ' | ')"
 }
 
 function Assert-Dlss5ReachesDisarmedRefusal {

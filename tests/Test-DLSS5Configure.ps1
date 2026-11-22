@@ -513,7 +513,7 @@ Invoke-Dlss5Case 'configure seed refusal names package remedies only where packa
             $message = Get-Dlss5TestRefusal { Select-PluriBotAgent }
             Assert-Dlss5True (-not $message.Contains('rebake')) "With an update record pending the seed refusal offered a package write: $message"
             # The shared copy is never edited, so its seed refusal names only the machine config remedy.
-            $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+            $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
             [IO.File]::WriteAllBytes($slot, [IO.File]::ReadAllBytes($packagePath))
             $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Strict -Bytes ([IO.File]::ReadAllBytes($slot))
             $script:PluriBotPackagePath = $slot
@@ -528,7 +528,7 @@ Invoke-Dlss5Case 'configure seed remedy and package writes refuse while the Git 
     $fixture = New-Dlss5GitFixture 'configure-gate'
     $seeded = New-Dlss5ProjectVariantBytes -ProjectJson '{"mission_id":"dlss5","rerun":true}' -Extra ([ordered]@{ 'SEED.json' = (ConvertTo-Dlss5TestJsonBytes '{"schema_version":1,"host":"codex"}') })
     [IO.File]::WriteAllBytes($fixture.Updater, $seeded)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track package')
     # An uncommitted mission edit of the tracked package makes the Git gate refuse.
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes $seeded -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true)))
@@ -588,7 +588,7 @@ Invoke-Dlss5Case 'configure project and seed writes are mission edits under the 
         [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }))))
         $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath)) -Strict
         Assert-Dlss5Throws { Set-PluriBotProjectConfig -Path $packagePath -Change { param($Project) $Project.Rerun = $false } } ([InvalidOperationException]) 'A project write with an update pending was accepted.'
-        $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+        $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
         [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
         $script:PluriBotExecutingIdentity = $script:CandidateIdentity
         Assert-Dlss5Throws { Set-PluriBotProjectConfig -Path $slot -Change { param($Project) $Project.Rerun = $false } } ([InvalidOperationException]) 'A project write on the shared copy was accepted.'
@@ -806,7 +806,7 @@ Invoke-Dlss5Case 'configure interactive flows' {
         Assert-Dlss5True (-not $beforeReset.Contains('Set claude.model') -and $beforeReset.Contains('Reset the machine config')) 'An invalid machine config still offered its fields.'
         Assert-Dlss5Equal (Read-PluriBotMachineConfig).Status 'valid' 'The confirmed reset did not run.'
         # On the shared copy, only machine items are offered.
-        $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+        $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
         [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
         $script:PluriBotExecutingIdentity = $script:CandidateIdentity
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('b', 'Enter')

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath,
-    [string]$UpdaterPath = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'),
+    [string]$UpdaterPath = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'),
     [string]$Filter = '',
     [string]$TestFile = ''
 )

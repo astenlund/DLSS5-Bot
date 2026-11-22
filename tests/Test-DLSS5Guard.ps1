@@ -54,7 +54,7 @@ function Get-Dlss5HolderText {
     $local = [datetime]::new($start.Ticks - ($start.Ticks % [TimeSpan]::TicksPerSecond), [DateTimeKind]::Utc).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $hostPart = if ($HostKind.Length -gt 0) { ', host ' + $HostKind } else { '' }
 
-    return "another DLSS 5 ADDER $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
+    return "another DLSS5-Bot $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
 }
 
 function Write-Dlss5TestGuardRecord {
@@ -73,7 +73,7 @@ function New-Dlss5TestGuardFields {
     return [ordered]@{ schema_version = 1; token = $Token; pid = $ProcessId; started_utc = $Started; operation = $Operation; host = $HostKind; folder = 'C:\Games\Fixture' }
 }
 
-$script:GuardUnavailable = 'another DLSS 5 ADDER operation is running for this folder, and its details are unavailable. Close the other DLSS 5 ADDER windows for this folder, then try again.'
+$script:GuardUnavailable = 'another DLSS5-Bot operation is running for this folder, and its details are unavailable. Close the other DLSS5-Bot windows for this folder, then try again.'
 
 Invoke-Dlss5Case 'guard folder identity follows the folder, not its spelling' {
     $root = Join-Path $script:ScratchRoot 'guard-identity'
@@ -83,26 +83,26 @@ Invoke-Dlss5Case 'guard folder identity follows the folder, not its spelling' {
     New-Item -ItemType Directory -Force $first, $second | Out-Null
     New-Item -ItemType Junction -Path $junction -Target $first | Out-Null
     try {
-        $token = Get-PluriBotGuardToken (Join-Path $first 'DLSS5-ADDER.cmd')
+        $token = Get-PluriBotGuardToken (Join-Path $first 'DLSS5-Bot.cmd')
         Assert-Dlss5True ($token -cmatch '\A[0-9a-f]{48}\z') "The file-ID token has the wrong form: $token"
-        Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $junction 'DLSS5-ADDER.cmd')) $token 'A junction to the folder gave another guard.'
-        Assert-Dlss5Equal (Get-PluriBotGuardToken ((Join-Path $first 'DLSS5-ADDER.cmd').ToUpperInvariant())) $token 'A case variant of the path gave another guard.'
-        Assert-Dlss5Equal (Get-PluriBotGuardToken ($first + '\\DLSS5-ADDER.cmd')) $token 'A doubled separator gave another guard.'
-        Assert-Dlss5True ((Get-PluriBotGuardToken (Join-Path $second 'DLSS5-ADDER.cmd')) -cne $token) 'Two folders shared one guard.'
+        Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $junction 'DLSS5-Bot.cmd')) $token 'A junction to the folder gave another guard.'
+        Assert-Dlss5Equal (Get-PluriBotGuardToken ((Join-Path $first 'DLSS5-Bot.cmd').ToUpperInvariant())) $token 'A case variant of the path gave another guard.'
+        Assert-Dlss5Equal (Get-PluriBotGuardToken ($first + '\\DLSS5-Bot.cmd')) $token 'A doubled separator gave another guard.'
+        Assert-Dlss5True ((Get-PluriBotGuardToken (Join-Path $second 'DLSS5-Bot.cmd')) -cne $token) 'Two folders shared one guard.'
         $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($first).ShortPath
-        if ($short -cne $first) { Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $short 'DLSS5-ADDER.cmd')) $token 'The folder''s short name gave another guard.' }
+        if ($short -cne $first) { Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $short 'DLSS5-Bot.cmd')) $token 'The folder''s short name gave another guard.' }
         else { Write-Host 'SKIP guard short name: the test volume provides no short names' }
         $script:PluriBotGuardForcePathToken = $true
         try {
-            $pathToken = Get-PluriBotGuardToken (Join-Path $first 'DLSS5-ADDER.cmd')
+            $pathToken = Get-PluriBotGuardToken (Join-Path $first 'DLSS5-Bot.cmd')
             Assert-Dlss5True ($pathToken -cmatch '\AP[0-9a-f]{64}\z') "The path token has the wrong form: $pathToken"
-            Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $junction 'DLSS5-ADDER.cmd')) $pathToken 'The path token differs through a junction.'
-            Assert-Dlss5Equal (Get-PluriBotGuardToken ((Join-Path $first 'DLSS5-ADDER.cmd').ToLowerInvariant())) $pathToken 'The path token differs by case.'
-            if ($short -cne $first) { Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $short 'DLSS5-ADDER.cmd')) $pathToken 'The path token differs for the folder''s short name.' }
+            Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $junction 'DLSS5-Bot.cmd')) $pathToken 'The path token differs through a junction.'
+            Assert-Dlss5Equal (Get-PluriBotGuardToken ((Join-Path $first 'DLSS5-Bot.cmd').ToLowerInvariant())) $pathToken 'The path token differs by case.'
+            if ($short -cne $first) { Assert-Dlss5Equal (Get-PluriBotGuardToken (Join-Path $short 'DLSS5-Bot.cmd')) $pathToken 'The path token differs for the folder''s short name.' }
         }
         finally { $script:PluriBotGuardForcePathToken = $false }
         $message = ''
-        try { $null = Get-PluriBotGuardToken (Join-Path $root 'absent\DLSS5-ADDER.cmd') }
+        try { $null = Get-PluriBotGuardToken (Join-Path $root 'absent\DLSS5-Bot.cmd') }
         catch [InvalidOperationException] { $message = $_.Exception.Message }
         Assert-Dlss5True $message.StartsWith('the single-instance guard could not identify this folder: ') "A missing folder did not refuse: $message"
     }
@@ -113,7 +113,7 @@ Invoke-Dlss5Case 'guard holds, re-enters, releases and records its holder' {
     $root = Join-Path $script:ScratchRoot 'guard-lifecycle'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $package = Join-Path $game 'DLSS5-ADDER.cmd'
+    $package = Join-Path $game 'DLSS5-Bot.cmd'
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
         New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
         $token = Get-PluriBotGuardToken $package
@@ -161,7 +161,7 @@ Invoke-Dlss5Case 'guard refusal names a usable holder and reports the details un
     $root = Join-Path $script:ScratchRoot 'guard-records'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $package = Join-Path $game 'DLSS5-ADDER.cmd'
+    $package = Join-Path $game 'DLSS5-Bot.cmd'
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
         New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
         $token = Get-PluriBotGuardToken $package
@@ -170,7 +170,7 @@ Invoke-Dlss5Case 'guard refusal names a usable holder and reports the details un
         $local = [datetime]::new($start.Ticks - ($start.Ticks % [TimeSpan]::TicksPerSecond), [DateTimeKind]::Utc).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
         foreach ($case in @(@('execute', 'session'), @('task', 'session'), @('diagnose', 'session'), @('update', 'update'), @('adopt', 'bootstrap adoption'), @('package-write', 'package change'))) {
             Write-Dlss5TestGuardRecord $token (New-Dlss5TestGuardFields -Token $token -Operation $case[0])
-            Assert-Dlss5Equal (Get-PluriBotGuardRefusal $token) "another DLSS 5 ADDER $($case[1]) is running for this folder (process $PID, started $local). Switch to that window and let it finish, or end process $PID in Task Manager, then try again." "The refusal for operation $($case[0]) is wrong."
+            Assert-Dlss5Equal (Get-PluriBotGuardRefusal $token) "another DLSS5-Bot $($case[1]) is running for this folder (process $PID, started $local). Switch to that window and let it finish, or end process $PID in Task Manager, then try again." "The refusal for operation $($case[0]) is wrong."
         }
         Write-Dlss5TestGuardRecord $token (New-Dlss5TestGuardFields -Token $token -HostKind 'claude')
         Assert-Dlss5True (Get-PluriBotGuardRefusal $token).Contains("started $local, host claude).") 'The refusal did not name the host.'
@@ -205,7 +205,7 @@ Invoke-Dlss5Case 'guard ancestor check follows parent processes and fails closed
     $root = Join-Path $script:ScratchRoot 'guard-ancestor'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $package = Join-Path $game 'DLSS5-ADDER.cmd'
+    $package = Join-Path $game 'DLSS5-Bot.cmd'
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
         New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
         $token = Get-PluriBotGuardToken $package
@@ -301,7 +301,7 @@ Invoke-Dlss5Case 'guard counts an abandoned holder as ended and refuses when the
         }
         finally { Exit-PluriBotFolderGuard $token }
         # Another kind of object under the guard's name makes the mutex impossible to create.
-        $squatter = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, 'Local\DLSS5-ADDER-GUARD-' + $token)
+        $squatter = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, 'Local\Pluri-Bot-GUARD-' + $token)
         try {
             $message = ''
             try { $null = Enter-PluriBotFolderGuard -Path $fixture.Updater -Operation 'package-write' }
@@ -386,12 +386,12 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
     $root = Join-Path $script:ScratchRoot 'guard-startup-update'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllBytes($packagePath, $script:CandidateBytes)
     $localAppData = Join-Path $root 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'), $script:CandidateBytes)
+    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     $null = Write-Dlss5StageFixture -MachineDirectory $store -Bytes (New-Dlss5LaterVersionBytes)
     $reconcile = {
@@ -415,14 +415,14 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
     finally { Stop-Dlss5GuardHolder $holder }
     # A guard that cannot be taken skips the update the same way.
     $token = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Get-PluriBotGuardToken $packagePath }
-    $squatter = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, 'Local\DLSS5-ADDER-GUARD-' + $token)
+    $squatter = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, 'Local\Pluri-Bot-GUARD-' + $token)
     try {
         $failed = & $reconcile
         Assert-Dlss5True ($failed.Output.Contains('The update was not applied: the single-instance guard could not be taken: ') -and -not $failed.Result.Reexecute) "A guard failure did not skip the update: $($failed.Output)"
     }
     finally { $squatter.Dispose() }
     $applied = & $reconcile
-    Assert-Dlss5True ($applied.Result.Reexecute -and $applied.Output.Contains('DLSS 5 ADDER update: version')) "The update was not applied once the folder was free: $($applied.Output)"
+    Assert-Dlss5True ($applied.Result.Reexecute -and $applied.Output.Contains('DLSS5-Bot update: version')) "The update was not applied once the folder was free: $($applied.Output)"
     Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath))).Version $script:LaterVersion 'The game copy was not updated.'
     Assert-Dlss5Equal $script:PluriBotGuardHolds.Count 0 'The startup update left the guard held.'
 }
@@ -434,7 +434,7 @@ Invoke-Dlss5Case 'guard adoption refuses another holder and runs under its ances
     $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $later
     $candidateDirectory = Join-Path $fixture.MachineDirectory 'development'
     New-Item -ItemType Directory -Force $candidateDirectory | Out-Null
-    $candidate = Join-Path $candidateDirectory 'DLSS5-ADDER.candidate.cmd'
+    $candidate = Join-Path $candidateDirectory 'DLSS5-Bot.candidate.cmd'
     [IO.File]::WriteAllBytes($candidate, $later)
     $arguments = '/d /c ""' + $candidate + '" --internal-adopt-bootstrap "' + $fixture.Updater + '" ' + $laterIdentity.Sha256 + '"'
     $adopt = {

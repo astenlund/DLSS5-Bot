@@ -183,8 +183,8 @@ function Write-Dlss5StageFixture {
     $identity = if ($LegacyVersion -gt 0) { [pscustomobject]@{ Version = $LegacyVersion; Sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes)) } } else { Get-PluriBotBootstrapIdentity -Bytes $Bytes }
     $updates = Join-Path $MachineDirectory 'updates'
     New-Item -ItemType Directory -Force $updates | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-ADDER.staged.cmd'), $Bytes)
-    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $identity.Version; sha256 = $identity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-ADDER.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
+    [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $Bytes)
+    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $identity.Version; sha256 = $identity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
     if ($Untrusted) { return $identity }
     $machinePath = Join-Path $MachineDirectory 'DLSS5_MACHINE_NOTES.md'
@@ -688,15 +688,15 @@ Invoke-Dlss5Case 'package startup updates an edited copy engine-only once the re
         $root = Join-Path $script:ScratchRoot ('package-engine-only-' + $kind)
         $game = Join-Path $root 'game'
         New-Item -ItemType Directory -Force $game | Out-Null
-        $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+        $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
         $file = if ($kind -ceq 'accepted') { 'INSTRUCTIONS.cleanup-boundary.md' } else { 'TEST.stray.ps1' }
         $editedBytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ $file = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64))
         [IO.File]::WriteAllBytes($packagePath, $editedBytes)
         $edited = Get-PluriBotBootstrapIdentity -Bytes $editedBytes
         $localAppData = Join-Path $root 'localappdata'
-        $store = Join-Path $localAppData 'DLSS5-ADDER'
+        $store = Join-Path $localAppData 'Pluri-Bot'
         New-Item -ItemType Directory -Force $store | Out-Null
-        [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'), $script:CandidateBytes)
+        [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
         Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
         $laterBytes = New-Dlss5LaterVersionBytes
         $later = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
@@ -751,10 +751,10 @@ Invoke-Dlss5Case 'package what''s-changed box shows its record and the release n
         $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) }
         $identity = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update $update))
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity $identity -Path 'C:\Games\X\DLSS5-ADDER.cmd'
+        Write-PluriBotChangesBox -Identity $identity -Path 'C:\Games\X\DLSS5-Bot.cmd'
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-Dlss5True $text.Contains('THE MISSION CHANGED') 'A changed mission was not called out.'
-        Assert-Dlss5True $text.Contains('C:\Games\X\DLSS5-ADDER.cmd.bkp') 'The replaced edit''s backup was not named.'
+        Assert-Dlss5True $text.Contains('C:\Games\X\DLSS5-Bot.cmd.bkp') 'The replaced edit''s backup was not named.'
         Assert-Dlss5True ($script:PluriBotReleaseNotes.Count -gt 0) 'The package embeds no release notes.'
         foreach ($note in $script:PluriBotReleaseNotes) { Assert-Dlss5True $text.Contains($note) "A release note was not shown: $note" }
     }
@@ -832,7 +832,7 @@ Invoke-Dlss5Case 'package fresh machine seeds trust and the slot then arms throu
     $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
     Assert-Dlss5Equal $machine['bootstrap_checksum.' + $script:CandidateVersion] $script:CandidateIdentity.PublishedSha256 'The whole-file entry is not the published form.'
     Assert-Dlss5Equal $machine['bootstrap_engine_checksum.' + $script:CandidateVersion] $script:CandidateIdentity.EngineSha256 'The engine entry was not recorded.'
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'))) -Right $script:CandidateIdentity.PublishedBytes) 'The slot was not seeded with the published form.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) -Right $script:CandidateIdentity.PublishedBytes) 'The slot was not seeded with the published form.'
     $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('describe it')
     Assert-Dlss5Equal $refused.ExitCode 8 'A command-line task ran on a disarmed copy.'
     Assert-Dlss5True ($refused.StandardOutput + $refused.StandardError).Contains('arm it from the menu') 'The disarmed refusal did not say how to arm.'
@@ -840,7 +840,7 @@ Invoke-Dlss5Case 'package fresh machine seeds trust and the slot then arms throu
     Assert-Dlss5Equal $accept.ExitCode 0 "Accepting the new-package box failed: $($accept.StandardOutput) $($accept.StandardError)"
     $armed = Get-Dlss5LaunchStatus $fixture
     Assert-Dlss5True ($armed.armed -and -not $armed.state_empty -and -not $armed.update_pending) 'Accepting did not arm with an explicit state.'
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'))) -Right $script:CandidateIdentity.PublishedBytes) 'Arming changed the slot.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) -Right $script:CandidateIdentity.PublishedBytes) 'Arming changed the slot.'
     $task = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('describe it')
     Assert-Dlss5Equal $task.ExitCode 0 "A command-line task did not run on an armed copy: $($task.StandardError)"
     Assert-Dlss5True (Get-Dlss5LaunchStatus $fixture).armed 'A successful run disarmed the rerunnable DLSS mission.'
@@ -924,7 +924,7 @@ Invoke-Dlss5Case 'package drop attempts refuse missing files and need a console'
 Invoke-Dlss5Case 'package shared AppData copy refuses arm and absorb and stays published' {
     $root = Join-Path $script:ScratchRoot 'package-slot'
     $localAppData = Join-Path $root 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-slot' -GameDirectory $store
     $status = Get-Dlss5LaunchStatus $fixture -Environment @{ LOCALAPPDATA = $localAppData }
     Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-arm', $status.expect) -Environment @{ LOCALAPPDATA = $localAppData }).ExitCode 8 'The shared copy was armed.'
@@ -936,9 +936,65 @@ Invoke-Dlss5Case 'package shared AppData copy refuses arm and absorb and stays p
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $script:CandidateIdentity.PublishedBytes) 'The shared copy gained state.'
 }
 
+Invoke-Dlss5Case 'package a blocked stage says why before its recovery commands' {
+    Invoke-Dlss5WithLocalAppData -Path (Join-Path $script:ScratchRoot 'package-stage-reason\localappdata') -Action {
+        $updates = Get-PluriBotStorePath 'updates'
+        New-Item -ItemType Directory -Force $updates | Out-Null
+        [IO.File]::WriteAllText((Join-Path $updates 'DLSS5-Bot.staged.cmd'), "staged`r`n")
+        $stage = Read-PluriBotStageState ([pscustomobject]@{ Entries = @{} })
+        Assert-Dlss5Equal $stage.Kind 'blocked' 'A staged file without metadata did not read as blocked.'
+        foreach ($reason in @($stage.Reason, $null)) {
+            $writer = [IO.StringWriter]::new()
+            $prior = [Console]::Out
+            try {
+                [Console]::SetOut($writer)
+                Show-PluriBotStageRecovery -Reason $reason
+            }
+            finally { [Console]::SetOut($prior) }
+            $output = $writer.ToString()
+            Assert-Dlss5True $output.Contains('Move-Item -LiteralPath') "The recovery commands were not printed: $output"
+            $expected = $null -ne $reason
+            Assert-Dlss5Equal $output.StartsWith('The staged update cannot be used: The stage has a staged file but no metadata.' + [Environment]::NewLine, [StringComparison]::Ordinal) $expected "The stage reason was not printed exactly when there is one: $output"
+        }
+    }
+}
+
+Invoke-Dlss5Case 'package runs only under the file name its mission declares' {
+    # A copy under another name is told to rename itself, with its .bkp, before anything is written, and the game-local commands do not
+    # accept it as the game-local copy.
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-declared-name'
+    $misnamed = Join-Path $fixture.Game 'DLSS5-ADDER.cmd'
+    Move-Item -LiteralPath $fixture.Updater -Destination $misnamed
+    $fixture.Updater = $misnamed
+    $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
+    Assert-Dlss5Equal $refused.ExitCode 4 'A copy under another name ran.'
+    Assert-Dlss5True $refused.StandardError.Contains('This copy''s mission declares the file name DLSS5-Bot.cmd, so it runs only under that name. Rename DLSS5-ADDER.cmd to DLSS5-Bot.cmd, and DLSS5-ADDER.cmd.bkp to DLSS5-Bot.cmd.bkp if it exists, then run it again. Nothing was written.') "The misnamed copy was not told to rename itself: $($refused.StandardError)"
+    Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'engine')) $false 'The misnamed copy wrote engine state.'
+    $changes = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-session-changes', $misnamed)
+    Assert-Dlss5Equal $changes.ExitCode 2 'A game-local command accepted a copy under another name.'
+    # Under its declared name the same command gets past that check, so the refusal above is the name's.
+    Move-Item -LiteralPath $misnamed -Destination (Join-Path $fixture.Game 'DLSS5-Bot.cmd')
+    $fixture.Updater = Join-Path $fixture.Game 'DLSS5-Bot.cmd'
+    Assert-Dlss5True ((Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-session-changes', $fixture.Updater)).ExitCode -ne 2) 'The game-local command refused the copy under its declared name.'
+    # A plain mission declares Pluri-Bot.cmd by default, so under the DLSS name it is refused the same way.
+    $plain = New-Dlss5IsolatedLaunchFixture -Name 'package-declared-name-plain'
+    [IO.File]::WriteAllBytes($plain.Updater, (New-Dlss5PlainPackageBytes))
+    $refused = Invoke-Dlss5IsolatedLaunch -Fixture $plain -Arguments @('--internal-status')
+    Assert-Dlss5Equal $refused.ExitCode 4 'A plain mission ran under the DLSS file name.'
+    Assert-Dlss5True $refused.StandardError.Contains('declares the file name Pluri-Bot.cmd, so it runs only under that name. Rename DLSS5-Bot.cmd to Pluri-Bot.cmd') "The plain mission under the DLSS name was not told to rename itself: $($refused.StandardError)"
+    Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $plain -Arguments @('--internal-session-changes', $plain.Updater)).ExitCode 2 'A game-local command accepted a plain mission under the DLSS name.'
+    # Its display name is the stem of that default name.
+    $saved = $script:PluriBotExecutingIdentity
+    try {
+        $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PlainPackageBytes)
+        Assert-Dlss5Equal (Get-PluriBotDisplayName) 'Pluri-Bot' 'A plain mission does not show the stem of its default file name.'
+    }
+    finally { $script:PluriBotExecutingIdentity = $saved }
+}
+
 Invoke-Dlss5Case 'package plain mission asks before trust and launches with only its own folder' {
     $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-plain' -StubBody @('echo %*> "%DLSS5_TEST_ARGS_PATH%"', 'cd> "%DLSS5_TEST_CWD_PATH%"', ('if defined DLSS5_TEST_SECTIONS_CAPTURE_PATH ' + $script:SectionCaptureStubLine), 'if defined DLSS5_TEST_READONLY_PATH attrib +r "%DLSS5_TEST_READONLY_PATH%"', 'exit /b 0')
-    [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PlainPackageBytes))
+    Set-Dlss5FixturePackage $fixture (New-Dlss5PlainPackageBytes)
     $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
     Assert-Dlss5Equal $refused.ExitCode 4 'A plain mission was trusted on first use without asking.'
     $token = Get-PluriBotExpectationToken (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)))
@@ -955,10 +1011,10 @@ Invoke-Dlss5Case 'package plain mission asks before trust and launches with only
     Assert-Dlss5Equal $run.ExitCode 0 "The plain session failed: $($run.StandardOutput) $($run.StandardError)"
     Assert-Dlss5Equal ([IO.File]::ReadAllText($cwdPath).Trim()) ([IO.Path]::GetFullPath($fixture.Game)) 'The plain session did not start its agent in the package directory.'
     $arguments = [IO.File]::ReadAllText($argsPath)
-    Assert-Dlss5True ($arguments -match '--add-dir "?([^"]*dlss5-agent-sections-[0-9a-f]{32})') 'The plain session was not granted its own launch folder.'
+    Assert-Dlss5True ($arguments -match '--add-dir "?([^"]*pluri-bot-agent-sections-[0-9a-f]{32})') 'The plain session was not granted its own launch folder.'
     Assert-Dlss5True (-not $arguments.Contains('--add-dir "' + $fixture.MachineDirectory + '"') -and -not $arguments.Contains('--add-dir ' + $fixture.MachineDirectory + ' ')) 'The plain session was granted the machine directory.'
     Assert-Dlss5True (-not (Test-Path -LiteralPath $fixture.GameNotesPath)) 'A plain session wrote game notes.'
-    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5-ADDER.cmd'))) 'A plain session wrote the shared slot.'
+    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) 'A plain session wrote the shared slot.'
     Assert-Dlss5True (-not (Get-Dlss5LaunchStatus $fixture).armed) 'A successful plain run did not disarm a mission that is not rerunnable.'
     $machine = Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md') -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
     Assert-Dlss5True (-not $machine.Contains('bootstrap_checksum.' + $script:CandidateVersion)) 'A plain mission recorded a whole-file entry.'
@@ -987,8 +1043,8 @@ Invoke-Dlss5Case 'package stages and adopts a later version that reads the state
     $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $later
     $updates = Join-Path $fixture.MachineDirectory 'updates'
     New-Item -ItemType Directory -Force $updates | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-ADDER.staged.cmd'), $later)
-    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $script:LaterVersion; sha256 = $laterIdentity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-ADDER.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
+    [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $later)
+    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $script:LaterVersion; sha256 = $laterIdentity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
     $machinePath = Join-Path $fixture.MachineDirectory 'DLSS5_MACHINE_NOTES.md'
     $notes = Read-PluriBotNotesFile -Path $machinePath -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker
@@ -1009,7 +1065,7 @@ Invoke-Dlss5Case 'package concurrent writes keep each other' {
     $root = Join-Path $script:ScratchRoot 'package-concurrent'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Armed $true)))
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
         # The library import does not run the entry point, so these may not exist yet.
@@ -1033,14 +1089,14 @@ Invoke-Dlss5Case 'package concurrent writes keep each other' {
 Invoke-Dlss5Case 'package tracked copy with a trusted engine passes the session preflight when armed' {
     $fixture = New-Dlss5GitFixture 'package-tracked-armed'
     [IO.File]::WriteAllBytes($fixture.Updater, $script:CandidateBytes)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track package')
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Armed $true)))
     $localAppData = Join-Path $fixture.Root 'LocalAppData'
-    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $localAppData 'DLSS5-ADDER') -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $localAppData 'Pluri-Bot') -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     $result = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Get-PluriBotGitProtection -GameDirectory $fixture.Game -UpdaterPath $fixture.Updater -GameNotesPath $fixture.Notes -BackupPath $fixture.Backup }
     Assert-Dlss5Equal $result.ShouldAbort $false 'An armed tracked copy with a trusted engine blocked the preflight.'
-    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $localAppData 'DLSS5-ADDER') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
+    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $localAppData 'Pluri-Bot') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
     $gate = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
         $local = Read-PluriBotInstalledBootstrap -Path $fixture.Updater -GamePath
         Get-PluriBotUpdaterGitGate -Local $local -Trust (Read-PluriBotTrustState).Trust
@@ -1051,23 +1107,23 @@ Invoke-Dlss5Case 'package tracked copy with a trusted engine passes the session 
 Invoke-Dlss5Case 'package real Git gate refuses an update that needs a tracked .bkp and notices the .bkp becoming tracked' {
     $fixture = New-Dlss5GitFixture 'package-tracked-backup'
     [IO.File]::WriteAllBytes($fixture.Updater, $script:CandidateBytes)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track package')
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true)))
     $untrusted = Join-Path $fixture.Root 'LocalAppDataUntrusted'
-    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $untrusted 'DLSS5-ADDER') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
+    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $untrusted 'Pluri-Bot') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
     Invoke-Dlss5WithLocalAppData -Path $untrusted -Action {
         $local = Read-PluriBotInstalledBootstrap -Path $fixture.Updater -GamePath
         Assert-Dlss5Throws { $null = Get-PluriBotUpdaterGitGate -Local $local -Trust (Read-PluriBotTrustState).Trust } ([IO.InvalidDataException]) 'A modified tracked copy without engine trust passed the gate.'
     }
     $trusted = Join-Path $fixture.Root 'LocalAppData'
-    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $trusted 'DLSS5-ADDER') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+    Write-Dlss5MachineTrustFixture -MachineDirectory (Join-Path $trusted 'Pluri-Bot') -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     $result = Invoke-Dlss5WithLocalAppData -Path $trusted -Action {
         $trust = (Read-PluriBotTrustState).Trust
         $local = Read-PluriBotInstalledBootstrap -Path $fixture.Updater -GamePath
         $before = Get-PluriBotUpdaterGitGate -Local $local -Trust $trust
         [IO.File]::WriteAllText($fixture.Backup, "an older copy`r`n")
-        [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd.bkp')
+        [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd.bkp')
         [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track backup')
         $after = Get-PluriBotUpdaterGitGate -Local $local -Trust $trust
 
@@ -1085,7 +1141,7 @@ Invoke-Dlss5Case 'package update never rewrites the .bkp that a pending replaced
         $root = Join-Path $script:ScratchRoot ('package-keep-backup-' + $backupState)
         $game = Join-Path $root 'game'
         New-Item -ItemType Directory -Force $game | Out-Null
-        $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+        $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
         $backupPath = $packagePath + '.bkp'
         [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update $update)))
         $backupBytes = switch ($backupState) { 'kept' { $kept } 'changed' { [Text.Encoding]::ASCII.GetBytes("something else`r`n") } default { $null } }
@@ -1135,16 +1191,16 @@ Invoke-Dlss5Case 'package file roles are case-sensitive in both readings' {
 
 Invoke-Dlss5Case 'package adoption into the shared slot itself reports success' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'package-adopt-slot') 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
-    $slot = Join-Path $store 'DLSS5-ADDER.cmd'
+    $slot = Join-Path $store 'DLSS5-Bot.cmd'
     # Adoption records engine trust only for the running engine, so the run stands in for the later version adopting over the candidate
     # in the slot.
     [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
     $laterBytes = New-Dlss5VersionBytes $script:LaterVersion
     $later = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
-    $candidatePath = Join-Path $store 'DLSS5-ADDER.candidate.cmd'
+    $candidatePath = Join-Path $store 'DLSS5-Bot.candidate.cmd'
     [IO.File]::WriteAllBytes($candidatePath, $laterBytes)
     $hash = $later.Sha256
     $priorOut = [Console]::Out
@@ -1177,14 +1233,14 @@ Invoke-Dlss5Case 'package a skipped game-copy update still promotes the slot fro
     $root = Join-Path $script:ScratchRoot 'package-skip-promotes-slot'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     $editedBytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -Update $update)
     [IO.File]::WriteAllBytes($packagePath, $editedBytes)
     [IO.File]::WriteAllBytes($packagePath + '.bkp', $kept)
     $localAppData = Join-Path $root 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'), $script:CandidateBytes)
+    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
     $laterBytes = New-Dlss5LaterVersionBytes
     $null = Write-Dlss5StageFixture -MachineDirectory $store -Bytes $laterBytes
@@ -1201,7 +1257,7 @@ Invoke-Dlss5Case 'package a skipped game-copy update still promotes the slot fro
     finally { [Console]::SetOut($priorOut) }
     Assert-Dlss5True ($output.ToString().Contains('This copy was edited after an update that replaced an earlier edit') -and -not $result.Reexecute) "The game-copy update was not skipped: $output"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($packagePath)) -Right $editedBytes) 'The skipped game copy was changed.'
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'))) -Right $laterBytes) 'The slot was not promoted from the newer trusted stage.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $store 'DLSS5-Bot.cmd'))) -Right $laterBytes) 'The slot was not promoted from the newer trusted stage.'
 }
 
 Invoke-Dlss5Case 'package a skipped update refuses with the full admission remedy' {
@@ -1210,15 +1266,15 @@ Invoke-Dlss5Case 'package a skipped update refuses with the full admission remed
     $root = Join-Path $script:ScratchRoot 'package-skip-admission'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     # A copy edited again under a pending replaced-edit record, on a machine whose trust records already reach a newer version.
     [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -Update $update)))
     [IO.File]::WriteAllBytes($packagePath + '.bkp', $kept)
     $laterBytes = New-Dlss5LaterVersionBytes
     $localAppData = Join-Path $root 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'), $laterBytes)
+    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $laterBytes)
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:LaterVersion = (Get-PluriBotBootstrapIdentity -Bytes $laterBytes).Sha256 }
     $message = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
         $local = Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath
@@ -1231,7 +1287,7 @@ Invoke-Dlss5Case 'package a skipped update refuses with the full admission remed
 
 Invoke-Dlss5Case 'package shared AppData copy never runs a diagnosis session' {
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $script:ScratchRoot 'package-slot-diagnosis') -Action {
-        $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+        $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
         New-Item -ItemType Directory -Force (Split-Path -Parent $slot) | Out-Null
         [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
         $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Console = $script:PluriBotConsole }
@@ -1241,7 +1297,7 @@ Invoke-Dlss5Case 'package shared AppData copy never runs a diagnosis session' {
             $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('d', 'Enter', 'Escape')
             Assert-Dlss5Equal (Invoke-PluriBotMenu -Path $slot) 0 'The shared copy''s menu did not close on Esc.'
             Assert-Dlss5True (-not ($script:PluriBotConsole.Output -join "`n").Contains('Diagnose')) 'The shared copy offered Diagnose.'
-            Assert-Dlss5True ($script:PluriBotConsole.Output -join "`n").Contains('Copy DLSS5-ADDER.cmd elsewhere to use it.') 'The shared copy''s menu did not say to copy the file elsewhere.'
+            Assert-Dlss5True ($script:PluriBotConsole.Output -join "`n").Contains('Copy DLSS5-Bot.cmd elsewhere to use it.') 'The shared copy''s menu did not say to copy the file elsewhere.'
             $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
             $code = Invoke-PluriBotPackageItem -Path $slot -Request ([pscustomobject]@{ Item = '--internal-diagnose'; Expect = $null; Folder = $null })
             Assert-Dlss5Equal $code 8 'The shared copy ran a headless diagnosis session.'
@@ -1257,7 +1313,7 @@ function Invoke-Dlss5PackageInteraction {
     $root = Join-Path $script:ScratchRoot $Name
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllBytes($packagePath, $Bytes)
     $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Console = $script:PluriBotConsole; Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
     # Invoke-Dlss5WithLocalAppData has its own Action parameter, which would shadow this one inside the block below.
@@ -1282,7 +1338,7 @@ Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only
     $saved = $script:PluriBotConsole
     try {
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64) -Update $quiet))) -Path 'C:\Games\X\DLSS5-ADDER.cmd'
+        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64) -Update $quiet))) -Path 'C:\Games\X\DLSS5-Bot.cmd'
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-Dlss5True ($text.Contains('Your edited mission was kept.') -and $text.Contains('The release did not change the mission your edit replaced.') -and -not $text.Contains('THE MISSION CHANGED')) "The box did not describe an engine-only update without an offer: $text"
     }
@@ -1290,7 +1346,7 @@ Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only
     $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -Update $offered)
     $result = Invoke-Dlss5PackageInteraction -Name 'package-take-mission' -Bytes $bytes -Action {
         param($PackagePath, $Game)
-        $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
+        $slot = Get-PluriBotStorePath 'DLSS5-Bot.cmd'
         Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
         # With no shared copy holding the offered mission, Take refuses and changes nothing.
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @('m', 'Enter', 'q', 'Enter')
@@ -1316,13 +1372,13 @@ Invoke-Dlss5Case 'package Take refuses when Git tracks the .bkp of an untracked 
     $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -Update $offered)
     $backup = [Text.Encoding]::ASCII.GetBytes("a committed backup`r`n")
     [IO.File]::WriteAllBytes($fixture.Backup, $backup)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd.bkp')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd.bkp')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track only the backup')
     [IO.File]::WriteAllBytes($fixture.Updater, $bytes)
     $localAppData = Join-Path $fixture.Root 'LocalAppData'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
-    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-ADDER.cmd'), $script:CandidateBytes)
+    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
     $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
     try {
         $message = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action {
@@ -1428,7 +1484,7 @@ Invoke-Dlss5Case 'package update box for an unknown published mission' {
     $saved = $script:PluriBotConsole
     try {
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity $unknown -Path 'C:\Games\X\DLSS5-ADDER.cmd'
+        Write-PluriBotChangesBox -Identity $unknown -Path 'C:\Games\X\DLSS5-Bot.cmd'
         Assert-Dlss5True ($script:PluriBotConsole.Output -join "`n").Contains('Whether the mission changed is unknown') 'The box did not say that the previous mission is unknown.'
     }
     finally { $script:PluriBotConsole = $saved }
@@ -1438,7 +1494,7 @@ Invoke-Dlss5Case 'package a legacy adoption target is refused as a legacy packag
     $root = Join-Path $script:ScratchRoot 'package-legacy-target'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $targetPath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $targetPath = Join-Path $game 'DLSS5-Bot.cmd'
     foreach ($version in $script:LegacyFixtures.Keys) {
         [IO.File]::WriteAllBytes($targetPath, [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $script:LegacyFixtures[$version])))
         $message = Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
@@ -1500,7 +1556,7 @@ Invoke-Dlss5Case 'package build refuses a release candidate its engine source do
     }
     # A previous build's outputs stand in the output folder, and every refusal must leave them as they were.
     $null = New-Item -ItemType Directory -Force $output
-    $previous = [ordered]@{ 'DLSS5-ADDER.cmd' = "previous package`r`n"; 'DLSS5-ADDER.cmd.sha256' = "previous hash`r`n"; 'build-record.json' = "{}`r`n" }
+    $previous = [ordered]@{ 'DLSS5-Bot.cmd' = "previous package`r`n"; 'DLSS5-Bot.cmd.sha256' = "previous hash`r`n"; 'build-record.json' = "{}`r`n" }
     foreach ($file in $previous.Keys) { [IO.File]::WriteAllText((Join-Path $output $file), $previous[$file]) }
     foreach ($name in $cases.Keys) {
         $null = & $cases[$name][0]
@@ -1643,7 +1699,7 @@ Invoke-Dlss5Case 'package box is informational and section writes refuse under t
 Invoke-Dlss5Case 'package section writes refuse while the Git gate refuses' {
     $fixture = New-Dlss5GitFixture 'package-gate-block'
     [IO.File]::WriteAllBytes($fixture.Updater, $script:CandidateBytes)
-    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-ADDER.cmd')
+    [void](Invoke-Dlss5Git -Repository $fixture.Root add -- 'Game/DLSS5-Bot.cmd')
     [void](Invoke-Dlss5Git -Repository $fixture.Root commit -m 'test: track package')
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true)))
     $block = Invoke-Dlss5WithLocalAppData -Path (Join-Path $fixture.Root 'LocalAppData') -Action {
@@ -1750,7 +1806,7 @@ Invoke-Dlss5Case 'package Execute refuses a mission changed since it was shown' 
 }
 
 Invoke-Dlss5Case 'package a command-line task under the diagnosis condition starts the diagnosis session on a disarmed copy and carries the task' {
-    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-diagnosis-task' -StubBody @('if not defined DLSS5_TEST_PROMPT_CAPTURE_PATH exit /b 0', 'copy /b "%LOCALAPPDATA%\DLSS5-ADDER\prompts\dlss5-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul', 'exit /b 0')
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-diagnosis-task' -StubBody @('if not defined DLSS5_TEST_PROMPT_CAPTURE_PATH exit /b 0', 'copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul', 'exit /b 0')
     # A first normal launch records trust for the executing copy, which a diagnosis-only launch requires; the copy is then disarmed.
     [void](Invoke-Dlss5IsolatedLaunch -Fixture $fixture)
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)) -State (New-Dlss5StateLines)))
@@ -1758,7 +1814,7 @@ Invoke-Dlss5Case 'package a command-line task under the diagnosis condition star
     $capture = Join-Path $fixture.StubRoot 'prompt.txt'
     $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check {{host}} please') -Environment @{ PATH = (Get-Dlss5PathWithoutGit); DLSS5_TEST_PROMPT_CAPTURE_PATH = $capture }
     Assert-Dlss5Equal $process.ExitCode 0 "A diagnosis task on a disarmed copy did not run: $($process.StandardOutput) $($process.StandardError)"
-    Assert-Dlss5True $process.StandardOutput.Contains('DLSS 5 ADDER diagnosis-only session:', [StringComparison]::Ordinal) 'The task did not start the diagnosis-only session.'
+    Assert-Dlss5True $process.StandardOutput.Contains('DLSS5-Bot diagnosis-only session:', [StringComparison]::Ordinal) 'The task did not start the diagnosis-only session.'
     $prompt = [IO.File]::ReadAllText($capture, [Text.UTF8Encoding]::new($false, $true))
     Assert-Dlss5True ($prompt.Contains('session_mode: diagnosis-only') -and $prompt.Contains('check {{host}} please')) 'The diagnosis prompt did not carry the task text verbatim.'
 }
@@ -1769,7 +1825,7 @@ Invoke-Dlss5Case 'package a malformed executing copy refuses with recovery guida
     [IO.File]::WriteAllBytes($fixture.Updater, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'PROJECT.json' = $project })))
     $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
     Assert-Dlss5Equal $process.ExitCode 4 'A malformed executing copy ran.'
-    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-ADDER.cmd is damaged') -and $process.StandardError.Contains('.bkp or download the published file again')) "The malformed copy did not give recovery guidance: $($process.StandardError)"
+    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-Bot.cmd is damaged') -and $process.StandardError.Contains('.bkp or download the published file again')) "The malformed copy did not give recovery guidance: $($process.StandardError)"
     $dump = Join-Path $fixture.Root 'dump'
     $dumped = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--dump-payload', $dump)
     Assert-Dlss5Equal $dumped.ExitCode 0 "The malformed copy's mission was not dumped: $($dumped.StandardError)"
@@ -1785,9 +1841,9 @@ Invoke-Dlss5Case 'package a malformed executing copy refuses with recovery guida
     [IO.File]::WriteAllBytes($fixture.Updater, $broken)
     $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
     Assert-Dlss5Equal $process.ExitCode 4 'A copy with a broken project file ran.'
-    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-ADDER.cmd is damaged') -and $process.StandardError.Contains('.bkp or download the published file again')) "The copy with a broken project file did not give recovery guidance: $($process.StandardError)"
+    Assert-Dlss5True ($process.StandardError.Contains('This DLSS5-Bot.cmd is damaged') -and $process.StandardError.Contains('.bkp or download the published file again')) "The copy with a broken project file did not give recovery guidance: $($process.StandardError)"
     $state = Invoke-Dlss5PackageInteraction -Name 'package-malformed-slot' -Bytes $script:CandidateBytes -Action {
-        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $broken)
+        [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $broken)
 
         return Read-PluriBotSharedBootstrapState -AllowMalformedCanonical -AllowUnavailable
     }
@@ -1796,7 +1852,7 @@ Invoke-Dlss5Case 'package a malformed executing copy refuses with recovery guida
 
 Invoke-Dlss5Case 'package the shared copy updated from a newer stage stays in published form with no .bkp' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'package-slot-stage') 'localappdata'
-    $store = Join-Path $localAppData 'DLSS5-ADDER'
+    $store = Join-Path $localAppData 'Pluri-Bot'
     $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-slot-stage' -GameDirectory $store
     $environment = @{ LOCALAPPDATA = $localAppData }
     $null = Get-Dlss5LaunchStatus $fixture -Environment $environment

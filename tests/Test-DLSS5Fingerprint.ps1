@@ -121,7 +121,7 @@ Invoke-Dlss5Case 'fingerprint search covers every subset up to the limit and one
 Invoke-Dlss5Case 'fingerprint session step keeps the narrower fingerprint in the record, the game notes and a takeover' {
     Invoke-Dlss5StoreCase -Name 'fingerprint-store' -Body {
         param($Case)
-        $notesPath = Join-Path $Case.Game 'DLSS5-ADDER.md'
+        $notesPath = Join-Path $Case.Game 'DLSS5-Bot.md'
         [IO.File]::WriteAllBytes((Join-Path $Case.Game 'game.exe'), [byte[]](1))
         $narrow = (Get-GameIdentity -Dir $Case.Game).Fingerprint
         $first = Invoke-Dlss5TestLocationStep -Package $Case.Package
@@ -160,7 +160,7 @@ Invoke-Dlss5Case 'fingerprint session plan skips the subset search for an orphan
         param($Case)
         [IO.File]::WriteAllBytes((Join-Path $Case.Game 'game.exe'), [byte[]](1))
         $location = Get-PluriBotLocationIdentity -PackagePath $Case.Package
-        $notesPath = Join-Path $Case.Game 'DLSS5-ADDER.md'
+        $notesPath = Join-Path $Case.Game 'DLSS5-Bot.md'
         # The other game's record holds a fingerprint that is neither this game's current one nor a legacy form, which v62 searched every subset for.
         $foreign = Write-Dlss5TestLocationRecord -LocationPath 'C:\Gone\Other Game' -Fields @{ folder_token = 'other-token'; game_fingerprint = ('a' * 64); game_name = 'Other Game'; steam_appid = '4321'; transaction_status = 'pending other' }
         $identity = Get-GameIdentity -Dir $Case.Game
@@ -258,7 +258,7 @@ Invoke-Dlss5Case 'fingerprint Stores view shows a record over a subset as presen
         [IO.File]::WriteAllBytes((Join-Path $Game 'game.exe'), [byte[]](1))
         $narrow = (Get-GameIdentity -Dir $Game).Fingerprint
         $null = Invoke-Dlss5TestLocationStep -Package $PackagePath
-        $notesPath = Join-Path $Game 'DLSS5-ADDER.md'
+        $notesPath = Join-Path $Game 'DLSS5-Bot.md'
         $notes = New-PluriBotSeededGameNotes -Fingerprint $narrow
         $notes['status'] = 'remembered'
         Write-PluriBotNotesFileAtomically -Path $notesPath -Notes $notes -BeginMarker $GameNotesBeginMarker -EndMarker $GameNotesEndMarker -KnownOrder $GameNotesOrder

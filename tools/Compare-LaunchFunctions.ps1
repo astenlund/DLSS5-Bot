@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Baseline, [string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'))
+param([Parameter(Mandatory)][string]$Baseline, [string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
