@@ -3190,6 +3190,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
 
     . (Join-Path $PSScriptRoot 'Test-DLSS5HostModel.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Package.ps1')
+    . (Join-Path $PSScriptRoot 'Test-DLSS5Releases.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Configure.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Guard.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Stores.ps1')
