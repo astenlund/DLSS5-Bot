@@ -49,14 +49,14 @@ foreach ($hostName in $Hosts) {
         $edited = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         foreach ($name in $ancestor.Keys) { $edited[$name] = [byte[]]$ancestor[$name] }
         $edited['INSTRUCTIONS.cleanup-boundary.md'] = Join-ProbeText $edited['INSTRUCTIONS.cleanup-boundary.md'] $editLine
-        $update = [pscustomobject]@{ FromVersion = $release.Version - 1; FromMissionHash = $ancestorHash; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $release.MissionSha256 }
+        $update = [pscustomobject]@{ FromVersion = $release.Version; FromMissionHash = $ancestorHash; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $release.MissionSha256 }
         $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $ancestorHash; Update = $update; Records = [object[]]@() }
         $copy = Set-PluriBotPackageSections -Bytes $candidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $edited); STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($packagePath, $copy)
         [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), $candidateBytes)
         $lock = Enter-PluriBotBootstrapLock
         try {
-            Write-PluriBotImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256; Sectioned = $false })
+            Write-PluriBotImmutableTrust ([pscustomobject]@{ Version = $release.Version; PublishedSha256 = $release.Sha256 })
         }
         finally { Exit-PluriBotBootstrapLock $lock }
         Save-PluriBotMissionAncestor -Files $ancestor -MissionHash $ancestorHash
