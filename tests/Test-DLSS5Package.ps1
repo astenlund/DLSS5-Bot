@@ -102,13 +102,14 @@ function Add-Dlss5PastedText {
 
 $script:CandidateBytes = [IO.File]::ReadAllBytes($UpdaterPath)
 $script:CandidateIdentity = Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes -Strict
-# Versions are relative to the package under test: the legacy predecessor stays 49, and a later version is the next one.
+# Versions are relative to the package under test: a later version is the next one.
 $script:CandidateVersion = $script:CandidateIdentity.Version
 $script:LaterVersion = $script:CandidateVersion + 1
+# The legacy packages the suite keeps as fixtures, which the engine refuses rather than reads.
+$script:LegacyFixtures = [ordered]@{ '22' = 'fixtures\DLSS5-ADDER.v22.cmd'; '49' = 'fixtures\DLSS5-ADDER.v49.cmd'; '67' = 'fixtures\DLSS5-ADDER.v67.cmd' }
 
 Invoke-Dlss5Case 'package release file is a sectioned dlss5 package in published form' {
     $identity = $script:CandidateIdentity
-    Assert-Dlss5True $identity.Sectioned 'The candidate is not sectioned.'
     Assert-Dlss5Equal $identity.MissionId 'dlss5' 'The candidate mission is not dlss5.'
     Assert-Dlss5True $identity.State.Empty 'The candidate does not ship with an empty state section.'
     Assert-Dlss5Equal $identity.PublishedSha256 $identity.Sha256 'The candidate is not its own published form.'
@@ -122,19 +123,33 @@ function Set-Dlss5PackageLinesVersion {
     param([Parameter(Mandatory=$true)][AllowEmptyString()][Collections.Generic.List[string]]$Lines, [Parameter(Mandatory=$true)][int]$Version)
 
     for ($index = 0; $index -lt $Lines.Count; $index++) {
-        if ($Lines[$index] -ceq ('rem DLSS5_BOOTSTRAP_VERSION=' + $script:CandidateVersion)) { $Lines[$index] = 'rem DLSS5_BOOTSTRAP_VERSION=' + $Version }
-        if ($Lines[$index] -ceq ('$script:PluriBotPayloadBootstrapVersion = ' + $script:CandidateVersion)) { $Lines[$index] = '$script:PluriBotPayloadBootstrapVersion = ' + $Version }
+        if ($Lines[$index] -ceq ('rem PLURI_BOT_' + 'ENGINE_VERSION=' + $script:CandidateVersion)) { $Lines[$index] = 'rem PLURI_BOT_' + 'ENGINE_VERSION=' + $Version }
+        if ($Lines[$index] -ceq ('$script:PluriBotEngineVersion = ' + $script:CandidateVersion)) { $Lines[$index] = '$script:PluriBotEngineVersion = ' + $Version }
     }
 }
 
-# The candidate without its sections, declared as version 49: a legacy file as v49 wrote them.
-function New-Dlss5LegacyBytes {
+# The candidate with the given build mark, or with none for $null.
+function New-Dlss5MarkedBytes {
+    param([AllowNull()]$Mark)
+
     $lines = Get-Dlss5PackageLines $script:CandidateBytes
-    $begin = $lines.IndexOf('### === POWERSHELL_PAYLOAD_' + 'BEGIN ===')
-    $close = -1
-    for ($index = 1; $index -lt $begin; $index++) { if ($lines[$index] -ceq ')') { $close = $index; break } }
-    $lines.RemoveRange($close + 1, $begin - $close - 1)
-    Set-Dlss5PackageLinesVersion $lines 49
+    $prefix = 'rem PLURI_BOT_' + 'BUILD='
+    $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($prefix, [StringComparison]::Ordinal) })
+    if ($present -ge 0) { $lines.RemoveAt($present) }
+    if ($null -ne $Mark) {
+        $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
+        $lines.Insert($declaration + 1, $prefix + $Mark)
+    }
+
+    return ConvertTo-Dlss5PackageBytes $lines
+}
+
+# The candidate declared as another version, with nothing else changed.
+function New-Dlss5VersionBytes {
+    param([Parameter(Mandatory=$true)][int]$Version)
+
+    $lines = Get-Dlss5PackageLines $script:CandidateBytes
+    Set-Dlss5PackageLinesVersion $lines $Version
 
     return ConvertTo-Dlss5PackageBytes $lines
 }
@@ -162,9 +177,10 @@ function New-Dlss5PlainPackageBytes {
 
 # A trusted stage under the machine directory: the staged file, its metadata, and its whole-file entry in the machine notes.
 function Write-Dlss5StageFixture {
-    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][byte[]]$Bytes, [switch]$Untrusted)
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][byte[]]$Bytes, [switch]$Untrusted, [int]$LegacyVersion = 0)
 
-    $identity = Get-PluriBotBootstrapIdentity -Bytes $Bytes
+    # A legacy file does not parse, so its version comes from the caller and its hash from its bytes.
+    $identity = if ($LegacyVersion -gt 0) { [pscustomobject]@{ Version = $LegacyVersion; Sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes)) } } else { Get-PluriBotBootstrapIdentity -Bytes $Bytes }
     $updates = Join-Path $MachineDirectory 'updates'
     New-Item -ItemType Directory -Force $updates | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-ADDER.staged.cmd'), $Bytes)
@@ -182,12 +198,134 @@ function Write-Dlss5StageFixture {
     return $identity
 }
 
-Invoke-Dlss5Case 'package legacy file parses as a legacy identity' {
-    $legacy = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5LegacyBytes)
-    Assert-Dlss5True (-not $legacy.Sectioned) 'A section-less version 49 file parsed as sectioned.'
-    Assert-Dlss5Equal $legacy.PublishedSha256 $legacy.Sha256 'A legacy identity does not compare by its whole-file hash.'
-    Assert-Dlss5Equal (Get-PluriBotComparableHash $legacy) ('file:' + $legacy.Sha256) 'A legacy identity does not compare by its whole-file hash.'
-    Assert-Dlss5True (Test-PluriBotCleanPublishedPackage $legacy) 'A legacy file is not a valid older update source.'
+Invoke-Dlss5Case 'package legacy packages are refused as legacy in both readings' {
+    foreach ($version in $script:LegacyFixtures.Keys) {
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $script:LegacyFixtures[$version]))
+        foreach ($strict in @($false, $true)) {
+            $message = $null
+            try { $null = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict:$strict }
+            catch [FormatException] { $message = $_.Exception.Message }
+            Assert-Dlss5Equal $message $script:PluriBotLegacyPackageMessage "Legacy v$version was not refused as a legacy package (strict: $strict)."
+        }
+        # A legacy copy an editor or a checkout converted is still named as a legacy package, not as a damaged file.
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+        $crlf = [string][char]13 + [char]10
+        $converted = [ordered]@{
+            'LF line endings' = [Text.Encoding]::UTF8.GetBytes($text.Replace($crlf, [string][char]10))
+            'bare CR line endings' = [Text.Encoding]::UTF8.GetBytes($text.Replace($crlf, [string][char]13))
+            'a byte-order mark' = [byte[]](@([byte]239, [byte]187, [byte]191) + $bytes)
+        }
+        foreach ($form in $converted.Keys) {
+            $message = $null
+            try { $null = Get-PluriBotBootstrapIdentity -Bytes ([byte[]]$converted[$form]) }
+            catch [FormatException] { $message = $_.Exception.Message }
+            Assert-Dlss5Equal $message $script:PluriBotLegacyPackageMessage "Legacy v$version with $form was not refused as a legacy package."
+        }
+    }
+}
+
+Invoke-Dlss5Case 'package declarations and the build mark follow their grammar' {
+    $lines = Get-Dlss5PackageLines $script:CandidateBytes
+    $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
+    $mark = 'rem PLURI_BOT_' + 'BUILD='
+    $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($mark, [StringComparison]::Ordinal) })
+    if ($present -ge 0) { $lines.RemoveAt($present) }
+    $unmarked = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5PackageBytes $lines) -Strict
+    Assert-Dlss5True ($null -eq $unmarked.Mark) 'An unmarked package reports a mark.'
+    foreach ($kind in @('dev', 'local')) {
+        $copy = [Collections.Generic.List[string]]::new([string[]]$lines)
+        $copy.Insert($declaration + 1, $mark + $kind)
+        $marked = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5PackageBytes $copy) -Strict
+        Assert-Dlss5Equal $marked.Mark $kind "The $kind mark was not read."
+        Assert-Dlss5Equal $marked.EngineSha256 $unmarked.EngineSha256 "The $kind mark changed the engine hash."
+        Assert-Dlss5True ($marked.PublishedSha256 -cne $unmarked.PublishedSha256 -and $marked.Sha256 -ceq $marked.PublishedSha256) "The $kind mark is not part of the published form."
+    }
+    # Each case is (edit, the refusal it must give).
+    $cases = [ordered]@{
+        'a mark with an unknown value' = @({ param($l) $l.Insert($declaration + 1, $mark + 'release') }, 'The build mark is invalid or misplaced.')
+        'a mark away from the declaration' = @({ param($l) $l.Insert($declaration + 2, $mark + 'dev') }, 'The build mark is invalid or misplaced.')
+        'two marks' = @({ param($l) $l.InsertRange($declaration + 1, [string[]]@(($mark + 'dev'), ($mark + 'local'))) }, 'A package carries at most one build mark.')
+        'a second batch declaration' = @({ param($l) $l.Insert($declaration + 1, $l[$declaration]) }, 'Invalid batch version declaration.')
+        'disagreeing declarations' = @({ param($l) $l[$declaration] = 'rem PLURI_BOT_' + 'ENGINE_VERSION=' + ($script:CandidateVersion + 1) }, 'Invalid payload version declaration.')
+        'a version with a leading zero' = @({ param($l) $l[$declaration] = 'rem PLURI_BOT_' + 'ENGINE_VERSION=0' + $script:CandidateVersion }, 'Invalid batch version declaration.')
+        'an added legacy declaration' = @({ param($l) $l.Insert($declaration + 1, 'rem DLSS5_' + 'BOOTSTRAP_VERSION=67') }, $script:PluriBotLegacyPackageMessage)
+    }
+    foreach ($name in $cases.Keys) {
+        $copy = [Collections.Generic.List[string]]::new([string[]]$lines)
+        & $cases[$name][0] $copy
+        $message = $null
+        try { $null = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5PackageBytes $copy) }
+        catch [FormatException] { $message = $_.Exception.Message }
+        Assert-Dlss5Equal $message $cases[$name][1] "The framing reading did not refuse $name for its reason."
+    }
+}
+
+Invoke-Dlss5Case 'package engine form runs only assembly and matches the engine hash' {
+    $form = ConvertTo-PluriBotEngineFormBytes $script:CandidateBytes
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $form -EngineForm
+    Assert-Dlss5Equal $identity.Sha256 $script:CandidateIdentity.EngineSha256 'The engine form does not hash to the package''s engine hash.'
+    Assert-Dlss5True ($identity.EngineForm -and $null -eq $identity.Mark) 'The engine form did not read as an unmarked engine form.'
+    $message = $null
+    try { $null = Get-PluriBotBootstrapIdentity -Bytes $form }
+    catch [FormatException] { $message = $_.Exception.Message }
+    Assert-Dlss5Equal $message $script:PluriBotEngineFormMessage 'The engine form was not refused as a package.'
+    Assert-Dlss5Throws { $null = Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes -EngineForm } ([FormatException]) 'A package read as an engine form.'
+}
+
+Invoke-Dlss5Case 'package engine form written by a package assembles each kind and refuses every other mode' {
+    $root = Join-Path $script:ScratchRoot 'package-engine-assembly'
+    $mission = Join-Path $root 'mission'
+    New-Item -ItemType Directory -Force $mission, (Join-Path $root 'localappdata') | Out-Null
+    foreach ($name in $script:CandidateIdentity.MissionFiles.Keys) { [IO.File]::WriteAllBytes((Join-Path $mission $name), [byte[]]$script:CandidateIdentity.MissionFiles[$name]) }
+    $environment = @{ LOCALAPPDATA = (Join-Path $root 'localappdata') }
+    $run = { param($Path, [string[]]$Arguments) Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments (@('/d', '/c', $Path) + $Arguments) -InputLines @() -WorkingDirectory $root -Environment $environment }
+    # A release package and a local-marked one each write the same engine form, whose SHA-256 is their engine hash.
+    $forms = @{}
+    foreach ($source in @('release', 'local')) {
+        $package = Join-Path $root "$source-source.cmd"
+        [IO.File]::WriteAllBytes($package, (New-Dlss5MarkedBytes $(if ($source -ceq 'local') { 'local' } else { $null })))
+        $forms[$source] = Join-Path $root "engine-from-$source.cmd"
+        $result = & $run $package @('--internal-write-engine', $forms[$source])
+        Assert-Dlss5Equal $result.ExitCode 0 "The $source package did not write its engine form: $($result.StandardError)"
+        Assert-Dlss5Equal ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($forms[$source])))) $script:CandidateIdentity.EngineSha256 "The engine form the $source package wrote does not hash to its engine hash."
+    }
+    foreach ($kind in @('release', 'dev', 'local')) {
+        $output = Join-Path $root "$kind.cmd"
+        $result = & $run $forms['local'] @('--internal-assemble', $mission, $kind, $output)
+        Assert-Dlss5Equal $result.ExitCode 0 "The engine form did not assemble the $kind kind: $($result.StandardError)"
+        $bytes = [IO.File]::ReadAllBytes($output)
+        $expected = New-Dlss5MarkedBytes $(if ($kind -ceq 'release') { $null } else { $kind })
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left $bytes -Right $expected) "The $kind assembly is not the candidate with that kind's mark."
+        $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict
+        Assert-Dlss5True ($identity.EngineSha256 -ceq $script:CandidateIdentity.EngineSha256 -and $identity.Sha256 -ceq $identity.PublishedSha256 -and $identity.State.Empty) "The $kind assembly is not a published package of this engine."
+    }
+    $before = [IO.File]::ReadAllBytes((Join-Path $root 'release.cmd'))
+    $existing = & $run $forms['release'] @('--internal-assemble', $mission, 'release', (Join-Path $root 'release.cmd'))
+    Assert-Dlss5True ($existing.ExitCode -ne 0 -and $existing.StandardError.Contains('already exists') -and (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $root 'release.cmd'))) -Right $before)) "Assembly over an existing output was not refused, or changed it: $($existing.StandardError)"
+    $otherModes = [ordered]@{
+        'a package check' = @('--internal-check-package', (Join-Path $root 'release.cmd'))
+        'a payload dump' = @('--dump-payload', (Join-Path $root 'dump'))
+        'an engine form write' = @('--internal-write-engine', (Join-Path $root 'engine-again.cmd'))
+        'a launch without arguments' = @()
+    }
+    foreach ($name in $otherModes.Keys) {
+        $other = & $run $forms['release'] ([string[]]$otherModes[$name])
+        Assert-Dlss5True ($other.ExitCode -eq 2 -and $other.StandardError.Contains($script:PluriBotEngineFormMessage)) "The engine form ran $($name): $($other.StandardError)"
+    }
+    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $root 'dump')) -and -not (Test-Path -LiteralPath (Join-Path $root 'engine-again.cmd'))) 'A refused mode on the engine form wrote its output.'
+    $fromPackage = & $run (Join-Path $root 'release.cmd') @('--internal-assemble', $mission, 'release', (Join-Path $root 'from-package.cmd'))
+    Assert-Dlss5True ($fromPackage.ExitCode -eq 2 -and $fromPackage.StandardError.Contains('Only the engine file assembles packages') -and -not (Test-Path -LiteralPath (Join-Path $root 'from-package.cmd'))) "A package assembled: $($fromPackage.StandardError)"
+    # An engine form whose line endings were converted to LF is named as such before any mode runs, so no guard or lock is taken.
+    $lineFeedForm = Join-Path $root 'engine-lf.cmd'
+    [IO.File]::WriteAllBytes($lineFeedForm, [Text.Encoding]::UTF8.GetBytes([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($forms['release'])).Replace([string][char]13 + [char]10, [string][char]10)))
+    foreach ($arguments in @(, @()) + @(, @('--internal-assemble', $mission, 'release', (Join-Path $root 'from-lf.cmd')))) {
+        $converted = & $run $lineFeedForm ([string[]]$arguments)
+        Assert-Dlss5True ($converted.ExitCode -eq 2 -and $converted.StandardError.Contains('CRLF line endings converted to LF')) "An LF engine form was not named as one ($($arguments.Count) arguments): $($converted.StandardError)"
+    }
+    Assert-Dlss5True (-not (Test-Path -LiteralPath (Join-Path $root 'from-lf.cmd'))) 'An LF engine form assembled.'
+    # Writing the engine form and assembling read no trust, take no guard and write nothing outside their output.
+    $written = @(Get-ChildItem -LiteralPath (Join-Path $root 'localappdata') -Recurse -Force | ForEach-Object { $_.FullName })
+    Assert-Dlss5Equal ($written -join '|') '' 'Writing the engine form or assembling wrote under LocalAppData.'
 }
 
 Invoke-Dlss5Case 'package malformed sections are refused in both readings' {
@@ -203,8 +341,9 @@ Invoke-Dlss5Case 'package malformed sections are refused in both readings' {
         # The line rules are the only guard for an unknown section's body, which the framing reading otherwise accepts.
         'a body line starting with a colon' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), ' ;:label', ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
         'a body line holding the payload marker text' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), 'x ### === POWERSHELL_PAYLOAD_ y', ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
-        'a body line starting with the version declaration prefix' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), 'rem DLSS5_BOOTSTRAP_VERSION and more', ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
-        'a body line starting with the payload version prefix' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), '$script:PluriBotPayloadBootstrapVersion and more', ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
+        'a body line starting with the version declaration prefix' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), ('rem PLURI_BOT_' + 'ENGINE_VERSION and more'), ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
+        'a body line starting with the build mark prefix' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), ('rem PLURI_BOT_' + 'BUILD and more'), ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
+        'a body line starting with the payload version prefix' = { param($l) $l.InsertRange($payloadBegin, [string[]]@(('### === DLSS5_SECTION_' + 'CARGO_BEGIN ==='), '$script:PluriBotEngineVersion and more', ('### === DLSS5_SECTION_' + 'CARGO_END ==='))) }
         'a mission base64 line shorter than 76 characters before the last' = { param($l) $l[$missionBegin + 2] = $l[$missionBegin + 2].Substring(0, 75) }
         'state with an unknown key' = { param($l) $l.InsertRange($stateBegin + 1, [string[]]@('state_schema: 1', 'armed: false', 'mission_edited: false', 'colour: blue')) }
         'state with keys out of order' = { param($l) $l.InsertRange($stateBegin + 1, [string[]]@('state_schema: 1', 'mission_edited: false', 'armed: false')) }
@@ -219,8 +358,8 @@ Invoke-Dlss5Case 'package malformed sections are refused in both readings' {
         Assert-Dlss5Throws { $null = Get-PluriBotBootstrapIdentity -Bytes $bytes } ([FormatException]) "The framing reading accepted $name."
         Assert-Dlss5Throws { $null = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict } ([FormatException]) "The strict reading accepted $name."
     }
-    # Both version prefixes are also refused by the file readings' own counts, so each line rule is checked directly as well.
-    foreach ($line in @(' ;:label', 'x ### === POWERSHELL_PAYLOAD_ y', 'rem DLSS5_BOOTSTRAP_VERSION and more', '$script:PluriBotPayloadBootstrapVersion and more', ('### === DLSS5_SECTION_' + 'X'))) {
+    # The declaration and mark prefixes are also refused by the file readings' own counts, so each line rule is checked directly as well.
+    foreach ($line in @(' ;:label', 'x ### === POWERSHELL_PAYLOAD_ y', ('rem PLURI_BOT_' + 'ENGINE_VERSION and more'), ('rem PLURI_BOT_' + 'BUILD and more'), ('rem DLSS5_' + 'BOOTSTRAP_VERSION and more'), '$script:PluriBotEngineVersion and more', ('### === DLSS5_SECTION_' + 'X'))) {
         Assert-Dlss5True (-not (Test-PluriBotSectionLine $line)) "The section line rule accepted [$line]."
     }
     Assert-Dlss5True (Test-PluriBotSectionLine 'plain text: with a colon later') 'The section line rule refused an ordinary line.'
@@ -288,11 +427,11 @@ Invoke-Dlss5Case 'package mission hash follows its fixed serialization' {
 Invoke-Dlss5Case 'package state schema round trips and an empty body reads as never written' {
     $empty = ConvertFrom-PluriBotStateBody @()
     Assert-Dlss5True ($empty.Empty -and -not $empty.Armed -and -not $empty.MissionEdited -and $null -eq $empty.Update) 'An empty state body did not read as never written.'
-    $update = [pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $true; BackupSha256 = ('c' * 64) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $true; BackupSha256 = ('c' * 64) }
     $lines = New-Dlss5StateLines -Armed $false -MissionEdited $true -ReplacedMissionHash ('b' * 64) -Update $update
-    Assert-Dlss5Equal ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: 49|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: true|update_backup_sha256: ' + ('c' * 64)) 'State lines changed shape.'
+    Assert-Dlss5Equal ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: ' + $script:CandidateVersion + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: true|update_backup_sha256: ' + ('c' * 64)) 'State lines changed shape.'
     $read = ConvertFrom-PluriBotStateBody $lines
-    Assert-Dlss5True ((-not $read.Empty) -and $read.MissionEdited -and $read.Update.FromVersion -eq 49 -and $null -eq $read.Update.FromMissionHash -and $read.Update.ReplacedEdit -and $read.Update.BackupSha256 -ceq ('c' * 64)) 'State did not round trip.'
+    Assert-Dlss5True ((-not $read.Empty) -and $read.MissionEdited -and $read.Update.FromVersion -eq $script:CandidateVersion -and $null -eq $read.Update.FromMissionHash -and $read.Update.ReplacedEdit -and $read.Update.BackupSha256 -ceq ('c' * 64)) 'State did not round trip.'
     Assert-Dlss5Throws { ConvertFrom-PluriBotStateBody @($lines | Where-Object { -not $_.StartsWith('update_backup_sha256') }) } ([FormatException]) 'A replaced edit without its backup hash was accepted.'
     Assert-Dlss5Throws { ConvertFrom-PluriBotStateBody @(($lines | Select-Object -SkipLast 2) + 'update_replaced_edit: false' + $lines[-1]) } ([FormatException]) 'A backup hash without a replaced edit was accepted.'
     Assert-Dlss5Throws { ConvertFrom-PluriBotStateBody @('state_schema: 3', 'armed: false') } ([NotSupportedException]) 'A later state schema was not reported as unknown.'
@@ -373,7 +512,7 @@ Invoke-Dlss5Case 'package engine admission follows its order' {
     Assert-Dlss5Equal (& $check $edited (New-Dlss5TrustFixture -Whole @{ $version = ('c' * 64) })) 'refuse' 'A version with a mismatched whole-file entry was trusted on first use.'
     # Below the whole-file maximum with no entry of its own, every scope gives the remedy that can work: replace the package.
     foreach ($scope in @('full', 'derive', 'executing-only')) {
-        $reason = (Get-PluriBotEngineAdmission -Identity $identity -Trust (New-Dlss5TrustFixture -Whole @{ ($version - 1) = ('a' * 64); ($version + 1) = ('c' * 64) }).Trust -Scope $scope).Reason
+        $reason = (Get-PluriBotEngineAdmission -Identity $identity -Trust (New-Dlss5TrustFixture -Whole @{ ($version + 1) = ('c' * 64) }).Trust -Scope $scope).Reason
         Assert-Dlss5True $reason.Contains('older than this machine''s trust records') "An older package was given another remedy in the $scope scope: $reason"
     }
 }
@@ -426,24 +565,24 @@ Invoke-Dlss5Case 'package update record reports against the acknowledged state' 
     $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $handEdited -Chosen $script:CandidateIdentity -Trust $trust)
     $state = $updated.State
     Assert-Dlss5True ($updated.MissionSha256 -ceq $handEdited.MissionSha256 -and $state.MissionEdited -and $null -eq $state.ReplacedMissionHash -and $state.Update.KeptMission -and $null -eq $state.Update.FromMissionHash -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'A hand-edited copy did not keep its mission and get the release''s offered.'
-    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 48; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
+    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $pending -Chosen $script:CandidateIdentity -Trust $trust)).State
-    Assert-Dlss5True ($state.Update.FromVersion -eq 48 -and $state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.ReplacedEdit -and $state.Update.BackupSha256 -ceq ('f' * 64)) 'A second update did not merge into the pending record or dropped the backup hash of its kept .bkp.'
-    $pendingUnedited = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 48; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false }))
+    Assert-Dlss5True ($state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.ReplacedEdit -and $state.Update.BackupSha256 -ceq ('f' * 64)) 'A second update did not merge into the pending record or dropped the backup hash of its kept .bkp.'
+    $pendingUnedited = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false }))
     $editedSince = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes ([byte[]]$pendingUnedited) -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](68) }))
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $editedSince -Chosen $script:CandidateIdentity -Trust $trust)).State
     Assert-Dlss5True ($state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.KeptMission -and -not $state.Update.ReplacedEdit -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'An edit made since an unedited pending update did not keep its mission against the pending record.'
     # A second engine-only update keeps the pending record's from-fields and takes the newest offer.
-    $pendingKept = New-Dlss5StateLines -MissionEdited $true -Update ([pscustomobject]@{ FromVersion = 47; FromMissionHash = $null; FromSha256 = ('e' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('a' * 64) })
+    $pendingKept = New-Dlss5StateLines -MissionEdited $true -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('e' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('a' * 64) })
     $keptAgain = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](69) }) -State $pendingKept)
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $keptAgain -Chosen $script:CandidateIdentity -Trust $trust)).State
-    Assert-Dlss5True ($state.Update.FromVersion -eq 47 -and $state.Update.FromSha256 -ceq ('e' * 64) -and $state.Update.KeptMission -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'A second engine-only update did not keep the pending from-fields with the newest offer.'
+    Assert-Dlss5True ($state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromSha256 -ceq ('e' * 64) -and $state.Update.KeptMission -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'A second engine-only update did not keep the pending from-fields with the newest offer.'
 }
 
 Invoke-Dlss5Case 'package engine-only update state keys round trip and refuse other combinations' {
-    $update = [pscustomobject]@{ FromVersion = 58; FromMissionHash = ('b' * 64); FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('c' * 64) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = ('b' * 64); FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('c' * 64) }
     $lines = New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('b' * 64) -Update $update
-    Assert-Dlss5Equal ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: 58|update_from_mission_hash: ' + ('b' * 64) + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: false|update_kept_mission: true|update_offered_mission_hash: ' + ('c' * 64)) 'Engine-only state lines changed shape.'
+    Assert-Dlss5Equal ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: ' + $script:CandidateVersion + '|update_from_mission_hash: ' + ('b' * 64) + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: false|update_kept_mission: true|update_offered_mission_hash: ' + ('c' * 64)) 'Engine-only state lines changed shape.'
     $read = ConvertFrom-PluriBotStateBody $lines
     Assert-Dlss5True ($read.Update.KeptMission -and $read.Update.OfferedMissionHash -ceq ('c' * 64) -and -not $read.Update.ReplacedEdit) 'An engine-only record did not round trip.'
     $noOffer = @($lines | Where-Object { -not $_.StartsWith('update_offered_mission_hash') })
@@ -598,7 +737,7 @@ Invoke-Dlss5Case 'package update plan keeps edits recoverable' {
     Assert-Dlss5True (-not (Get-PluriBotCopyUpdatePlan -Local $clean -Gate $tracked -Trust $trust).Backup) 'A tracked unedited copy got a backup.'
     Assert-Dlss5True (Get-PluriBotCopyUpdatePlan -Local $edited -Gate $tracked -Trust $trust).Backup 'A tracked edited copy got no backup.'
     Assert-Dlss5True (Get-PluriBotCopyUpdatePlan -Local $edited -Gate $trackedBackup -Trust $trust).Skip 'An update needing a tracked backup was not skipped.'
-    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
+    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
     $untracked = [pscustomobject]@{ Tracked = $false; Backup = $true; BackupTracked = $false; State = 'x' }
     Assert-Dlss5True (Get-PluriBotCopyUpdatePlan -Local $pending -Gate $untracked -Trust $trust).KeepBackup 'A pending replaced edit did not keep its backup.'
     $editedAgain = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes ([byte[]](New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update $pending.State.Update))) -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](67) }))
@@ -722,7 +861,7 @@ Invoke-Dlss5Case 'package expectation tokens and pending records gate headless i
     Assert-Dlss5True ($armed.armed -and $armed.expect -ceq $status.expect) 'Headless Arm did not arm, or changed the engine or mission.'
     Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-disarm', $status.expect)).ExitCode 0 'Headless Disarm failed.'
     Assert-Dlss5True (-not (Get-Dlss5LaunchStatus $fixture).armed) 'Headless Disarm did not disarm.'
-    $record = [pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false }
+    $record = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false }
     $folder = Join-Path $fixture.Root 'edits'
     New-Item -ItemType Directory -Force $folder | Out-Null
     [IO.File]::WriteAllText((Join-Path $folder 'INSTRUCTIONS.cleanup-boundary.md'), 'edited')
@@ -941,7 +1080,7 @@ Invoke-Dlss5Case 'package real Git gate refuses an update that needs a tracked .
 
 Invoke-Dlss5Case 'package update never rewrites the .bkp that a pending replaced edit owns' {
     $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
     foreach ($backupState in @('kept', 'changed', 'missing')) {
         $root = Join-Path $script:ScratchRoot ('package-keep-backup-' + $backupState)
         $game = Join-Path $root 'game'
@@ -999,38 +1138,42 @@ Invoke-Dlss5Case 'package adoption into the shared slot itself reports success' 
     $store = Join-Path $localAppData 'DLSS5-ADDER'
     New-Item -ItemType Directory -Force $store | Out-Null
     $slot = Join-Path $store 'DLSS5-ADDER.cmd'
-    # Adoption records engine trust only for the running engine, so the candidate is this package and the slot holds v49.
-    $v49Bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'fixtures\DLSS5-ADDER.v49.cmd'))
-    [IO.File]::WriteAllBytes($slot, $v49Bytes)
-    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ 49 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($v49Bytes)) }
-    $laterBytes = $script:CandidateBytes
+    # Adoption records engine trust only for the running engine, so the run stands in for the later version adopting over the candidate
+    # in the slot.
+    [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
+    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
+    $laterBytes = New-Dlss5VersionBytes $script:LaterVersion
+    $later = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
     $candidatePath = Join-Path $store 'DLSS5-ADDER.candidate.cmd'
     [IO.File]::WriteAllBytes($candidatePath, $laterBytes)
-    $hash = $script:CandidateIdentity.Sha256
+    $hash = $later.Sha256
     $priorOut = [Console]::Out
     $priorError = [Console]::Error
     $output = [IO.StringWriter]::new()
     $errors = [IO.StringWriter]::new()
+    $savedVersion = $script:PluriBotEngineVersion
     try {
         [Console]::SetOut($output)
         [Console]::SetError($errors)
         $savedEngine = Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue
-        $script:PluriBotExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
+        $script:PluriBotExecutingEngineSha256 = $later.EngineSha256
+        $script:PluriBotEngineVersion = $script:LaterVersion
         $code = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Invoke-PluriBotBootstrapAdoption -CandidatePath $candidatePath -TargetPath $slot -ExpectedHash $hash }
     }
     finally {
+        $script:PluriBotEngineVersion = $savedVersion
         $script:PluriBotExecutingEngineSha256 = $savedEngine
         [Console]::SetOut($priorOut)
         [Console]::SetError($priorError)
     }
     Assert-Dlss5Equal $code 0 "Adoption into the slot itself did not report success: $output $errors"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right $laterBytes) 'The slot does not hold the adopted published form.'
-    Assert-Dlss5True $output.ToString().Contains('Previous version: 49.') "Adoption did not report the slot's previous version: $output"
+    Assert-Dlss5True $output.ToString().Contains("Previous version: $($script:CandidateVersion).") "Adoption did not report the slot's previous version: $output"
 }
 
 Invoke-Dlss5Case 'package a skipped game-copy update still promotes the slot from a newer stage' {
     $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
     $root = Join-Path $script:ScratchRoot 'package-skip-promotes-slot'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
@@ -1063,7 +1206,7 @@ Invoke-Dlss5Case 'package a skipped game-copy update still promotes the slot fro
 
 Invoke-Dlss5Case 'package a skipped update refuses with the full admission remedy' {
     $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = 49; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
     $root = Join-Path $script:ScratchRoot 'package-skip-admission'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
@@ -1134,8 +1277,8 @@ function Invoke-Dlss5PackageInteraction {
 
 Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only update, and Take keeps the edit as the .bkp' {
     $edit = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
-    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion - 1; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
-    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion - 1; FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $null }
+    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
+    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $null }
     $saved = $script:PluriBotConsole
     try {
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
@@ -1169,7 +1312,7 @@ Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only
 
 Invoke-Dlss5Case 'package Take refuses when Git tracks the .bkp of an untracked copy' {
     $fixture = New-Dlss5GitFixture 'package-take-tracked-backup'
-    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion - 1; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
+    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
     $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -Update $offered)
     $backup = [Text.Encoding]::ASCII.GetBytes("a committed backup`r`n")
     [IO.File]::WriteAllBytes($fixture.Backup, $backup)
@@ -1280,65 +1423,97 @@ Invoke-Dlss5Case 'package an open promotion question survives another window''s 
     }
 }
 
-Invoke-Dlss5Case 'package update record and box for a legacy predecessor and an unknown published mission' {
-    $legacy = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5LegacyBytes)
-    $trust = (New-Dlss5TrustFixture -Whole @{ 49 = $legacy.Sha256; $script:CandidateVersion = $script:CandidateIdentity.Sha256 }).Trust
-    $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $legacy -Chosen $script:CandidateIdentity -Trust $trust)
-    Assert-Dlss5True ($updated.State.Update.FromVersion -eq 49 -and $null -eq $updated.State.Update.FromMissionHash -and -not $updated.State.Update.ReplacedEdit -and -not $updated.State.Armed) 'A legacy predecessor''s update record is wrong.'
+Invoke-Dlss5Case 'package update box for an unknown published mission' {
     $unknown = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false })))
     $saved = $script:PluriBotConsole
     try {
-        foreach ($case in @(@($updated, 'the previous version had none'), @($unknown, 'Whether the mission changed is unknown'))) {
-            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-            Write-PluriBotChangesBox -Identity $case[0] -Path 'C:\Games\X\DLSS5-ADDER.cmd'
-            Assert-Dlss5True ($script:PluriBotConsole.Output -join "`n").Contains($case[1]) "The box did not say: $($case[1])"
-        }
+        $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
+        Write-PluriBotChangesBox -Identity $unknown -Path 'C:\Games\X\DLSS5-ADDER.cmd'
+        Assert-Dlss5True ($script:PluriBotConsole.Output -join "`n").Contains('Whether the mission changed is unknown') 'The box did not say that the previous mission is unknown.'
     }
     finally { $script:PluriBotConsole = $saved }
 }
 
-Invoke-Dlss5Case 'package update plan and record accept a pre-v23 adoption target' {
-    $root = Join-Path $script:ScratchRoot 'package-pre-v23-target'
+Invoke-Dlss5Case 'package a legacy adoption target is refused as a legacy package' {
+    $root = Join-Path $script:ScratchRoot 'package-legacy-target'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
     $targetPath = Join-Path $game 'DLSS5-ADDER.cmd'
-    $v22Bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'fixtures\DLSS5-ADDER.v22.cmd'))
-    [IO.File]::WriteAllBytes($targetPath, $v22Bytes)
-    Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
-        $local = Read-PluriBotInstalledBootstrap -Path $targetPath -GamePath -AllowLegacy
-        $v22Sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($v22Bytes))
-        Assert-Dlss5True ($local.Version -eq 22 -and -not $local.Sectioned -and $local.Sha256 -ceq $v22Sha256 -and $local.PublishedSha256 -ceq $v22Sha256) 'A pre-v23 target did not read as a whole-file legacy identity.'
-        Assert-Dlss5True ((Test-PluriBotByteEquality -Left ([byte[]]$local.Bytes) -Right $v22Bytes) -and (Test-PluriBotByteEquality -Left ([byte[]]$local.PublishedBytes) -Right $v22Bytes)) 'A pre-v23 target does not carry the file''s own bytes.'
-        foreach ($trusted in @($true, $false)) {
-            $whole = @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }
-            if ($trusted) { $whole[22] = $v22Sha256 }
-            $trust = (New-Dlss5TrustFixture -Whole $whole).Trust
-            $plan = Get-PluriBotCopyUpdatePlan -Local $local -Gate ([pscustomobject]@{ Tracked = $true; Backup = $false; BackupTracked = $false; State = 'x' }) -Trust $trust
-            Assert-Dlss5True (-not $plan.Skip -and $plan.Backup -ne $trusted) "A pre-v23 target's backup plan did not follow its whole-file entry (trusted: $trusted)."
-            $record = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $local -Chosen $script:CandidateIdentity -Trust $trust)).State.Update
-            Assert-Dlss5True ($record.FromVersion -eq 22 -and $null -eq $record.FromMissionHash -and $record.ReplacedEdit -ne $trusted) "A pre-v23 target's update record is wrong (trusted: $trusted)."
+    foreach ($version in $script:LegacyFixtures.Keys) {
+        [IO.File]::WriteAllBytes($targetPath, [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $script:LegacyFixtures[$version])))
+        $message = Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
+            try { $null = Read-PluriBotInstalledBootstrap -Path $targetPath -GamePath; $null }
+            catch [FormatException] { $_.Exception.Message }
         }
+        Assert-Dlss5Equal $message $script:PluriBotLegacyPackageMessage "A legacy v$version adoption target was not refused as a legacy package."
     }
 }
 
-Invoke-Dlss5Case 'package reads a v49 stage and refuses a stage that is not a clean DLSS package' {
-    $legacyBytes = New-Dlss5LegacyBytes
+Invoke-Dlss5Case 'package blocks a legacy stage and a stage that is not a clean DLSS package' {
+    $legacyBytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $script:LegacyFixtures['67']))
     $laterBytes = New-Dlss5LaterVersionBytes
     $cases = [ordered]@{
-        'legacy' = [pscustomobject]@{ Bytes = $legacyBytes; Kind = 'trusted' }
-        'armed' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -State (New-Dlss5StateLines -Armed $true)); Kind = 'blocked' }
-        'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"hello-world","rerun":false}') })); Kind = 'blocked' }
-        'unknown project key' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","rerun":true,"approval_mode":"manual"}' + $script:PackageNewline) })); Kind = 'trusted' }
+        'legacy' = [pscustomobject]@{ Bytes = $legacyBytes; Kind = 'blocked'; Reason = $script:PluriBotLegacyPackageMessage; LegacyVersion = 67 }
+        'armed' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -State (New-Dlss5StateLines -Armed $true)); Kind = 'blocked'; Reason = 'The staged file is not a DLSS package in published form.'; LegacyVersion = 0 }
+        'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"hello-world","rerun":false}') })); Kind = 'blocked'; Reason = 'The staged file is not a DLSS package in published form.'; LegacyVersion = 0 }
+        'unknown project key' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $laterBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","rerun":true,"approval_mode":"manual"}' + $script:PackageNewline) })); Kind = 'trusted'; Reason = $null; LegacyVersion = 0 }
     }
     foreach ($name in $cases.Keys) {
         $case = $cases[$name]
         $stage = Invoke-Dlss5PackageInteraction -Name ('package-stage-' + $name.Replace(' ', '-')) -Bytes $script:CandidateBytes -Action {
-            $null = Write-Dlss5StageFixture -MachineDirectory (Get-PluriBotStorePath) -Bytes $case.Bytes
+            # A legacy stage is written without legacy trust, which this engine never reads.
+            $null = Write-Dlss5StageFixture -MachineDirectory (Get-PluriBotStorePath) -Bytes $case.Bytes -LegacyVersion $case.LegacyVersion -Untrusted:($case.LegacyVersion -gt 0)
 
             return (Read-PluriBotSharedBootstrapState).Stage
         }
         Assert-Dlss5Equal $stage.Kind $case.Kind "The $name stage was classified wrongly."
+        Assert-Dlss5Equal $stage.Reason $case.Reason "The $name stage gave the wrong reason."
     }
+}
+
+Invoke-Dlss5Case 'package build refuses a release candidate its engine source does not hold, before writing a package' {
+    # A throwaway Pluri-Bot tree with an engine folder; every refusal comes before the engine is joined, so it needs no engine source.
+    $tree = Join-Path $script:ScratchRoot 'package-release-candidate-tree'
+    $null = New-Item -ItemType Directory -Force (Join-Path $tree 'engine'), (Join-Path $tree 'tools'), (Join-Path $tree 'docs')
+    [IO.File]::WriteAllText((Join-Path $tree '.gitignore'), "*.ignored`r`n")
+    foreach ($name in @('engine\source.txt', 'tools\tool.txt', 'docs\notes.txt')) { [IO.File]::WriteAllText((Join-Path $tree $name), "one`r`n") }
+    $git = { param([string[]]$Arguments) $text = (& git -C $tree -c user.name=suite -c user.email=suite@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text.Trim() }
+    $null = & $git @('init', '--quiet')
+    $null = & $git @('add', '-A')
+    $null = & $git @('commit', '--quiet', '-m', 'first')
+    $first = & $git @('rev-parse', 'HEAD')
+    [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "two`r`n")
+    $null = & $git @('commit', '--quiet', '-am', 'second')
+    $output = Join-Path $script:ScratchRoot 'package-release-candidate-output'
+    $build = {
+        param([string[]]$Arguments)
+        $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Build-Package.ps1') -OutputDirectory $output @Arguments 2>&1 | Out-String)
+
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = $text }
+    }
+    $cases = [ordered]@{
+        'a candidate without a tree' = @({ }, @('-ReleaseCandidate', 'HEAD'), 'applies only with -PluriBotTree')
+        'a candidate that names no commit' = @({ }, @('-PluriBotTree', $tree, '-ReleaseCandidate', 'no-such-commit'), 'does not name a commit')
+        'a candidate other than HEAD' = @({ }, @('-PluriBotTree', $tree, '-ReleaseCandidate', $first), 'the tree is clean.')
+        'a changed engine file' = @({ [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "changed`r`n") }, @('-PluriBotTree', $tree, '-ReleaseCandidate', 'HEAD'), 'the tree is dirty')
+        'an ignored file in the tools folder' = @({ & $git @('checkout', '--quiet', '--', 'engine'); [IO.File]::WriteAllText((Join-Path $tree 'tools\scratch.ignored'), "x`r`n") }, @('-PluriBotTree', $tree, '-ReleaseCandidate', 'HEAD'), 'the tree is dirty')
+    }
+    # A previous build's outputs stand in the output folder, and every refusal must leave them as they were.
+    $null = New-Item -ItemType Directory -Force $output
+    $previous = [ordered]@{ 'DLSS5-ADDER.cmd' = "previous package`r`n"; 'DLSS5-ADDER.cmd.sha256' = "previous hash`r`n"; 'build-record.json' = "{}`r`n" }
+    foreach ($file in $previous.Keys) { [IO.File]::WriteAllText((Join-Path $output $file), $previous[$file]) }
+    foreach ($name in $cases.Keys) {
+        $null = & $cases[$name][0]
+        $result = & $build ([string[]]$cases[$name][1])
+        Assert-Dlss5True ($result.ExitCode -ne 0 -and $result.Text.Contains($cases[$name][2])) "The build did not refuse $name for its reason: $($result.Text)"
+        foreach ($file in $previous.Keys) { Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $output $file))) $previous[$file] "The build refused $name but changed the previous $file." }
+    }
+    # A change outside what joining reads leaves the tree clean, so the build gets past the candidate check and fails only at the join,
+    # which this throwaway tree cannot run.
+    Remove-Item -LiteralPath (Join-Path $tree 'tools\scratch.ignored')
+    [IO.File]::WriteAllText((Join-Path $tree 'docs\notes.txt'), "changed`r`n")
+    $outside = & $build @('-PluriBotTree', $tree, '-ReleaseCandidate', 'HEAD')
+    Assert-Dlss5True ($outside.ExitCode -ne 0 -and -not $outside.Text.Contains('the tree is dirty') -and $outside.Text.Contains('Join-Engine.ps1')) "A change outside engine/ and tools/ counted as dirty, or the build failed elsewhere: $($outside.Text)"
 }
 
 Invoke-Dlss5Case 'package diagnosis startup with unavailable shared paths accepts the engine entry it derives' {

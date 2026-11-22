@@ -24,7 +24,7 @@ function New-Dlss5MergeCopyBytes {
 
     # An edited copy of the ancestor after an engine-only update whose release mission is the candidate's, offered unless -NoOffer.
     $offer = if ($NoOffer) { $null } else { $script:CandidateIdentity.MissionSha256 }
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion - 1; FromMissionHash = $Replaced; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $offer }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $Replaced; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $offer }
     $files = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = $script:MergeEdit; 'INSTRUCTIONS.settings-optimization.md' = [byte[]]$script:MergeAncestorFiles['INSTRUCTIONS.settings-optimization.md'] }
     if ($Seed) { $files['SEED.json'] = $script:MergeSeed }
 

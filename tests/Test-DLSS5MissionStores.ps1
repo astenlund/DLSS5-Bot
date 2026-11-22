@@ -531,7 +531,8 @@ Invoke-Dlss5Case 'mission stores notes validation reads only the declared target
 }
 
 Invoke-Dlss5Case 'mission stores refuse a Windows device name as the id of a mission with stores' {
-    foreach ($id in @(@('con', 'prn', 'aux', 'nul') + @(1..9 | ForEach-Object { "com$_"; "lpt$_" }))) {
+    # The mission id shares the device list of mission file names and the package file name, COM0 and LPT0 included.
+    foreach ($id in @(@('con', 'prn', 'aux', 'nul') + @(0..9 | ForEach-Object { "com$_"; "lpt$_" }))) {
         foreach ($slot in @('target', 'machine', 'knowledge')) {
             Assert-Dlss5Throws { $null = ConvertTo-Dlss5TestProject -MissionId $id -Extra (',"stores":{"' + $slot + '":"free-form"}') } ([FormatException]) "The device name $id was accepted with the $slot store."
         }

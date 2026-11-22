@@ -118,7 +118,7 @@ Invoke-Dlss5Case 'remove refuses the mission itself, the seed, a missing or repe
         Assert-Dlss5True (Get-Dlss5ConsoleText).Contains('No file was chosen, so nothing was removed.') 'An empty choice was not explained.'
     }
     # A pending update, the diagnosis condition and the shared AppData copy each refuse before anything is listed.
-    $update = [pscustomobject]@{ FromVersion = 55; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
     $pending = New-Dlss5RemovablePackageBytes -State (New-Dlss5RecordStateLines -Records @() -Update $update)
     Invoke-Dlss5PackageInteraction -Name 'remove-pending' -Bytes $pending -Action {
         param($PackagePath)

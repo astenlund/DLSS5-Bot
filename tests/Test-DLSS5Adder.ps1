@@ -283,9 +283,7 @@ function New-Dlss5IsolatedLaunchFixture {
 function Get-Dlss5TestEngineTrustLines {
     param([Parameter(Mandatory=$true)]$Identity)
 
-    # Machine-notes lines trusting a package's engine; an updater without packages trusts by its whole-file entry alone.
-    if ($null -eq $Identity.PSObject.Properties['Sectioned'] -or -not $Identity.Sectioned) { return '' }
-
+    # Machine-notes lines trusting a package's engine.
     return "### bootstrap_engine_highest_version_seen: $($Identity.Version)`r`n### bootstrap_engine_checksum.$($Identity.Version): $($Identity.EngineSha256)`r`n"
 }
 
@@ -310,10 +308,9 @@ function Read-Dlss5FixtureEngineFile {
 function Set-Dlss5FixtureArmed {
     param([Parameter(Mandatory=$true)]$Fixture)
 
-    # Writes an armed state into the fixture copy, as Arm would, and returns its identity; an updater without packages is left alone.
+    # Writes an armed state into the fixture copy, as Arm would, and returns its identity.
     $bytes = [IO.File]::ReadAllBytes($Fixture.Updater)
     $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
-    if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return $null }
     if (-not $identity.State.Armed) {
         $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; Update = $null }
         $bytes = Set-PluriBotPackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })
@@ -327,10 +324,7 @@ function Set-Dlss5FixtureArmed {
 function Get-Dlss5DiagnoseArguments {
     param([Parameter(Mandatory=$true)]$Fixture)
 
-    # A package runs a diagnosis-only session through --internal-diagnose; an updater without packages starts one from a plain launch.
-    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Fixture.Updater))
-    if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return ,([string[]]@()) }
-
+    # A package runs a diagnosis-only session through --internal-diagnose.
     return ,([string[]]@('--internal-diagnose'))
 }
 

@@ -457,7 +457,7 @@ Invoke-Dlss5Case 'store trust union, conflict refusal and two-way reconciliation
         }
         Assert-Dlss5Equal $machine['hardware_constraints'] 'user note' 'Reconciliation lost mission memory in the machine notes.'
         # An entry written into the engine file whose mirror write was interrupted is mirrored by the next reconciliation.
-        $identity = [pscustomobject]@{ Version = 60; PublishedSha256 = ('e' * 64); Sectioned = $false }
+        $identity = [pscustomobject]@{ Version = 60; PublishedSha256 = ('e' * 64) }
         $lock = Enter-PluriBotBootstrapLock
         try {
             & {

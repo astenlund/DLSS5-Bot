@@ -154,7 +154,7 @@ Invoke-Dlss5Case 'mission tests a run is refused for a role mismatch, an undecla
         finally { $script:PluriBotReadMachineGuid = $saved }
         Assert-Dlss5Equal (Get-PluriBotStateRecords (Get-Dlss5PackageIdentityAt $PackagePath).State).Count 0 'A refused run wrote a record.'
     }
-    $update = [pscustomobject]@{ FromVersion = 54; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
     $pending = New-Dlss5TestedPackageBytes -Tests @((New-Dlss5TestDeclaration 'unit' -Role 'target')) -State (New-Dlss5RecordStateLines -Records @() -Update $update)
     Invoke-Dlss5PackageInteraction -Name 'tests-run-pending' -Bytes $pending -Action {
         param($PackagePath)
@@ -282,7 +282,7 @@ Invoke-Dlss5Case 'mission tests a window opened before the package changed runs 
     $marker = 'New-Item -ItemType File -Force -Path (Join-Path $env:PLURI_BOT_TEST_PACKAGE_DIR "ran.txt") | Out-Null; exit 0'
     $bytes = New-Dlss5TestedPackageBytes -Tests @((New-Dlss5TestDeclaration 'unit' -Role 'target')) -Scripts @{ 'unit' = $marker }
     $changed = New-Dlss5PackageVariant -Bytes $bytes -Files ([ordered]@{ 'TEST.unit.ps1' = $script:PackageUtf8.GetBytes('exit 1' + $script:PackageNewline) })
-    $update = [pscustomobject]@{ FromVersion = 54; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
     $pending = New-Dlss5PackageVariant -Bytes $bytes -State (New-Dlss5RecordStateLines -Records @() -Update $update)
     foreach ($later in @(@{ Name = 'mission'; Bytes = $changed; Text = 'the mission changed in another window' }, @{ Name = 'update'; Bytes = $pending; Text = 'acknowledge the what''s-changed box first' })) {
         Invoke-Dlss5PackageInteraction -Name ('tests-stale-window-' + $later.Name) -Bytes $bytes -Action {
@@ -395,7 +395,7 @@ Invoke-Dlss5Case 'mission tests Arm, the internal arm, the box and Execute honor
         $null = Set-PluriBotDisarmed -Path $PackagePath
         Assert-Dlss5Equal (Get-PluriBotStateRecords (Get-Dlss5PackageIdentityAt $PackagePath).State).Count 1 'Arming or disarming dropped the record.'
     }
-    $update = [pscustomobject]@{ FromVersion = 54; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
     $pending = New-Dlss5TestedPackageBytes -Tests @((New-Dlss5TestDeclaration 'unit' -Role 'target')) -State (New-Dlss5RecordStateLines -Records @() -Update $update)
     Invoke-Dlss5PackageInteraction -Name 'tests-gate-box' -Bytes $pending -Action {
         param($PackagePath)
@@ -505,7 +505,7 @@ Invoke-Dlss5Case 'mission tests menu Arm, the internal arm and the internal acce
         Assert-Dlss5True (Get-Dlss5PackageIdentityAt $PackagePath).State.Armed 'The internal arm did not arm on a satisfied gate.'
     }
     $mission = (Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict).MissionSha256
-    $update = [pscustomobject]@{ FromVersion = 54; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null }
     $pass = New-Dlss5TestRecordFixture -Name 'unit' -Role 'target' -Mission $mission
     foreach ($variant in @(@{ Name = 'unsatisfied'; Records = @(); Code = $script:PluriBotRefusedExitCode }, @{ Name = 'satisfied'; Records = @($pass); Code = 0 })) {
         $pending = New-Dlss5PackageVariant -Bytes $bytes -State (New-Dlss5RecordStateLines -Records $variant.Records -Update $update)

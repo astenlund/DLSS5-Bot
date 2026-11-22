@@ -476,7 +476,7 @@ Invoke-Dlss5Case 'configure seed refusal names package remedies only where packa
             $message = Get-Dlss5TestRefusal { Select-PluriBotAgent }
             Assert-Dlss5True (-not $message.Contains('rebake') -and $message.Contains('machine config')) "Under the diagnosis condition the seed refusal offered a package write: $message"
             $script:PluriBotStartup = [pscustomobject]@{ Diagnosis = $null }
-            $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Strict -Bytes (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 50; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null })))
+            $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Strict -Bytes (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null })))
             $message = Get-Dlss5TestRefusal { Select-PluriBotAgent }
             Assert-Dlss5True (-not $message.Contains('rebake')) "With an update record pending the seed refusal offered a package write: $message"
             # The shared copy is never edited, so its seed refusal names only the machine config remedy.
@@ -552,7 +552,7 @@ Invoke-Dlss5Case 'configure project and seed writes are mission edits under the 
         Assert-Dlss5Throws { Set-PluriBotProjectConfig -Path $packagePath -Change { param($Project) $Project.Rerun = $false } } ([InvalidOperationException]) 'A project write under the diagnosis condition was accepted.'
         $null = Set-PluriBotMachineField -Field 'claude.model' -Value 'opus'
         $script:PluriBotStartup = [pscustomobject]@{ Diagnosis = $null }
-        [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 50; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }))))
+        [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }))))
         $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath)) -Strict
         Assert-Dlss5Throws { Set-PluriBotProjectConfig -Path $packagePath -Change { param($Project) $Project.Rerun = $false } } ([InvalidOperationException]) 'A project write with an update pending was accepted.'
         $slot = Get-PluriBotStorePath 'DLSS5-ADDER.cmd'
@@ -722,7 +722,7 @@ Invoke-Dlss5Case 'configure headless requests' {
         Assert-Dlss5Equal (& $send 'not json') 8 'An unparseable request was accepted.'
         Assert-Dlss5Equal (& $send ('{"action":"reset-machine","pad":"' + ('a' * 70000) + '"}')) 8 'An oversized request was accepted.'
         # With an update record pending, machine actions are accepted and package actions refuse.
-        [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = 50; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }))))
+        [IO.File]::WriteAllBytes($packagePath, (New-Dlss5PackageVariant -Bytes ([IO.File]::ReadAllBytes($packagePath)) -State (New-Dlss5StateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }))))
         $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath)) -Strict
         Assert-Dlss5Equal (& $send '{"action":"set-machine","field":"codex.effort","value":"high"}') 0 'A machine write was refused while an update was pending.'
         Assert-Dlss5Equal (& $send '{"action":"set-project","rerun":false}') 8 'A package write was accepted while an update was pending.'
