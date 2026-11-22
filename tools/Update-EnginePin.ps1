@@ -10,11 +10,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Pins the engine of a published Pluri-Bot release: downloads its engine file and the SHA-256 the release publishes for it, requires them
-# to match and the file to be an engine form, reads the engine version from it and the commit from the tag, and rewrites the vendored
-# engine and its pin together, so an engine update is one reviewable commit. Nothing is written until every check has passed.
+# to match, the file to be an engine form and a package the engine assembles from it to carry the file's SHA-256 as its engine hash, reads
+# the engine version from it and the commit from the tag, and rewrites the vendored engine and its pin together, so an engine update is
+# one reviewable commit. Nothing is written until every check has passed.
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-# Pluri-Bot tags its engine releases v<engine>, and the imported engine legacy-v67.
-if ($Tag -cnotmatch '^(legacy-)?v[1-9][0-9]*$') { throw "Not a Pluri-Bot engine release tag: $Tag" }
+# Pluri-Bot tags its engine releases v<engine>. The imported legacy-v67 engine has no assembly of its own, so it cannot be pinned again.
+if ($Tag -cnotmatch '^v[1-9][0-9]*$') { throw "Not a Pluri-Bot engine release tag: $Tag" }
 $work = Join-Path $root ('.tmp\pin-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $work
 try {
@@ -32,16 +33,14 @@ try {
     $published = (([IO.File]::ReadAllText((Join-Path $work 'engine.cmd.sha256'))).Trim() -split '\s+')[0].ToLowerInvariant()
     $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($engine)))
     if ($actual -cne $published) { throw "The engine file $actual does not match the SHA-256 release $Tag publishes, $published." }
-    # The engine's own identity check refuses a file without a mission, so the engine form is proven by assembling this repository's
-    # mission into a copy of it: the result's engine hash must be the engine file's SHA-256.
-    $probe = Join-Path $work 'probe.cmd'
-    [IO.File]::WriteAllBytes($probe, [IO.File]::ReadAllBytes($engine))
-    $null = & (Join-Path $PSScriptRoot 'Assemble-Package.ps1') -Package $probe -Mission (Join-Path $root 'mission-dlss5')
+    # Only a new-line engine defines the functions below; a legacy one would fail on a missing command instead of saying why.
+    if (-not (Select-String -LiteralPath $engine -Pattern '^rem PLURI_BOT_ENGINE_VERSION=' -CaseSensitive -Quiet)) { throw "The engine file of release $Tag is not a new-line engine and cannot be pinned." }
     . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $engine))) -SelfPath $engine
-    # The legacy-v67 engine names its functions Dlss5, a later one PluriBot.
-    $prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
-    $identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes ([IO.File]::ReadAllBytes($probe)) -Strict
-    if ($identity.EngineSha256 -cne $actual) { throw "The release's engine file is not an engine form: a package assembled from it has engine $($identity.EngineSha256)." }
+    $form = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($engine)) -EngineForm
+    $probe = Join-Path $work 'probe.cmd'
+    $null = & (Join-Path $PSScriptRoot 'Invoke-EngineAssembly.ps1') -Engine $engine -Mission (Join-Path $root 'mission-dlss5') -Kind release -Output $probe
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($probe)) -Strict
+    if ($form.EngineSha256 -cne $actual -or $identity.EngineSha256 -cne $actual) { throw "The release's engine file is not an engine form: a package assembled from it has engine $($identity.EngineSha256)." }
     $newline = [string][char]13 + [char]10
     $pin = '{' + $newline + '  "engine_version": ' + $identity.Version + ',' + $newline + '  "pluri_bot_tag": "' + $Tag + '",' + $newline + '  "pluri_bot_commit": "' + $Commit + '",' + $newline + '  "engine_sha256": "' + $actual + '"' + $newline + '}' + $newline
     [IO.File]::WriteAllBytes((Join-Path $root 'engine\engine.cmd'), [IO.File]::ReadAllBytes($engine))

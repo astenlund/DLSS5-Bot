@@ -18,11 +18,11 @@ Capture shorthand: name the refactor, describe the current smell in a sentence o
 
 ### Build record names its commit and covers the pin and tools
 
-`tools/Build-Package.ps1` writes `build/build-record.json` with `mission_clean` over `mission-dlss5/` only and no DLSS5-Bot commit, so a build from an uncommitted pin and engine pair, or with an edited `tools/Assemble-Package.ps1`, still records `kind: pin` and `mission_clean: true`. Record the HEAD commit and extend the clean check to `engine/` and the assembly scripts, as Pluri-Bot's `tools/Build-Release.ps1` does with `commit` and `source_clean`, before the v1-1 publication gate ties a package to a reviewed commit.
+`tools/Build-Package.ps1` writes `build/build-record.json` with `mission_clean` over `mission-dlss5/` only and no DLSS5-Bot commit, so a build from an uncommitted pin and engine pair, or with an edited `tools/Invoke-EngineAssembly.ps1`, still records `kind: pin` and `mission_clean: true`. Record the HEAD commit and extend the clean check to `engine/` and the assembly scripts, as Pluri-Bot's `tools/Build-Release.ps1` does with `commit` and `source_clean`, before the v1-1 publication gate ties a package to a reviewed commit.
 
 ### Pin update checks the engine version against the tag
 
-`tools/Update-EnginePin.ps1` reads the engine version from the downloaded engine file and never compares it with the tag, so a release tagged `v3` carrying an engine that reports version 2 would be pinned, and `tools/Build-Package.ps1` cannot catch it, since both values then come from the same file. Require a `v<n>` tag's number to equal the engine version, and `legacy-v67` to carry version 67.
+`tools/Update-EnginePin.ps1` reads the engine version from the downloaded engine file and never compares it with the tag, so a release tagged `v3` carrying an engine that reports version 2 would be pinned, and `tools/Build-Package.ps1` cannot catch it, since both values then come from the same file. Require a `v<n>` tag's number to equal the engine version; the `legacy-v67` tag needs no check, since the tool now refuses every tag but `v<n>`.
 
 ### Array parameters and shared scratch in the imported tools
 
