@@ -209,7 +209,9 @@ function Write-Dlss5StageFixture {
     $updates = Join-Path $MachineDirectory 'updates'
     New-Item -ItemType Directory -Force $updates | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $Bytes)
-    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $identity.Version; sha256 = $identity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
+    # A file without a pair is recorded under the pair its version would have with the first mission version, as nothing stages it.
+    $pair = if ($LegacyVersion -gt 0 -or $null -eq (Get-PluriBotPairKey $identity)) { [string]$identity.Version + '-1' } else { Get-PluriBotPairKey $identity }
+    $metadata = [ordered]@{ schema_version = 2; state = 'staged'; release = $pair; tag = 'v' + $pair; sha256 = $identity.Sha256; repository = $script:PluriBotReleaseRepository; file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
     if ($Untrusted) { return $identity }
     # A legacy file, another mission's package or one without a mission version has no pair, so it gets no release record.
@@ -1061,13 +1063,7 @@ Invoke-Dlss5Case 'package stages and adopts a later version that reads the state
     $status = Get-Dlss5LaunchStatus $fixture
     [void](Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect))
     $later = New-Dlss5LaterVersionBytes
-    $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $later
-    $updates = Join-Path $fixture.MachineDirectory 'updates'
-    New-Item -ItemType Directory -Force $updates | Out-Null
-    [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $later)
-    $metadata = [ordered]@{ schema_version = 1; state = 'staged'; version = $script:LaterVersion; sha256 = $laterIdentity.Sha256; source_owner = $script:PluriBotGistOwner; gist_id = $script:PluriBotGistId; gist_revision = ('a' * 40); file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
-    [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
-    Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Whole @{ $script:LaterVersion = $laterIdentity.Sha256 } -History @{}
+    $laterIdentity = Write-Dlss5StageFixture -MachineDirectory $fixture.MachineDirectory -Bytes $later
     $child = Get-Dlss5LaunchStatus $fixture
     Assert-Dlss5Equal ([int]$child.version) $script:LaterVersion 'The later version was not adopted, or the re-executed child did not carry --internal-status.'
     Assert-Dlss5True ($child.update_pending -and -not $child.armed) 'The later version did not read the update record this version wrote.'
@@ -1435,10 +1431,15 @@ Invoke-Dlss5Case 'package reconciliation decisions cover continue, coexistence, 
     $sameVersion = Get-PluriBotReconciliationDecision -Executing $edited -Local $edited -Canonical $published -Stage $null -Trust $fresh -Approval $null
     Assert-Dlss5Equal $sameVersion.Action 'prompt-engine' 'An edited copy beside a same-version slot without trust records was trusted on first use without being asked.'
     Assert-Dlss5Throws { $null = Get-PluriBotReconciliationDecision -Executing $edited -Local $edited -Canonical $published -Stage $null -Trust $fresh -Approval $false } ([IO.InvalidDataException]) 'A declined engine question beside a same-version slot did not refuse.'
-    foreach ($local in @($armed, $edited)) {
+    # A copy whose own release is the slot's coexists with it whatever its state or mission; an edited copy without a verified own release
+    # compares only the engine half, so it takes the slot's release at its own engine version.
+    $pair = [string]$script:CandidateVersion + '-' + [string]$published.MissionVersion
+    $editedOwn = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease $pair)) -Strict
+    foreach ($local in @($armed, $editedOwn)) {
         $decision = & $decide $local $published
-        Assert-Dlss5Equal $decision.Action 'continue' 'An equal-version copy differing in state or mission did not coexist with the slot.'
+        Assert-Dlss5Equal $decision.Action 'continue' 'An equal-release copy differing in state or mission did not coexist with the slot.'
     }
+    Assert-Dlss5Equal (& $decide $edited $published).Action 'adopt' 'An edited copy without a verified own release did not take the slot''s release at its engine version.'
     $decision = & $decide $published -Malformed
     Assert-Dlss5True ($decision.Action -ceq 'disabled' -and $decision.Scope -ceq 'executing-only') 'A malformed slot did not limit admission to the executing copy.'
     Assert-Dlss5Throws { $null = & $decide $edited -Malformed } ([IO.InvalidDataException]) 'A malformed slot authorized an edited copy without an engine entry.'

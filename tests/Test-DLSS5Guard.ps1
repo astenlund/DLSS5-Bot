@@ -423,7 +423,7 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
     }
     finally { $squatter.Dispose() }
     $applied = & $reconcile
-    Assert-Dlss5True ($applied.Result.Reexecute -and $applied.Output.Contains('DLSS5-Bot update: version')) "The update was not applied once the folder was free: $($applied.Output)"
+    Assert-Dlss5True ($applied.Result.Reexecute -and $applied.Output.Contains('DLSS5-Bot update: v')) "The update was not applied once the folder was free: $($applied.Output)"
     Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath))).Version $script:LaterVersion 'The game copy was not updated.'
     Assert-Dlss5Equal $script:PluriBotGuardHolds.Count 0 'The startup update left the guard held.'
 }
