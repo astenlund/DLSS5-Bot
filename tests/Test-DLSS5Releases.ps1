@@ -25,7 +25,7 @@ function New-Dlss5ProjectVariantBytes {
     # The candidate with fields of its PROJECT.json set, unmarked, as a release would carry it.
     $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
     foreach ($name in $Fields.Keys) { $project[$name] = $Fields[$name] }
-    $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress) + $script:PackageNewline) })
+    $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) })
 
     return ConvertTo-Dlss5UnmarkedBytes $bytes
 }

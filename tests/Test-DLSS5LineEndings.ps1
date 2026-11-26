@@ -97,6 +97,42 @@ Invoke-Dlss5Case 'line endings an LF shared AppData copy is never repaired and s
     Assert-Dlss5RefusedAsDamaged -Fixture $fixture -Bytes (ConvertTo-Dlss5TestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))) -Label 'shared LF'
 }
 
+Invoke-Dlss5Case 'line endings an LF local engine copy this machine never adopted is refused before the repair writes it' {
+    # A local engine copy moved here through a Git checkout without CRLF conversion; this machine holds no local-engine record for it.
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-local-unadopted'
+    $lf = ConvertTo-Dlss5TestLfBytes (New-Dlss5LocalEngineBytes ([IO.File]::ReadAllBytes($fixture.Updater)))
+    [IO.File]::WriteAllBytes($fixture.Updater, $lf)
+    # The refusal comes before the repair takes its guards, so neither the bootstrap lock nor a guard record is created.
+    $shared = @((Join-Path $fixture.MachineDirectory '.bootstrap.lock'), (Join-Path $fixture.MachineDirectory 'guards'))
+    $before = @($shared | Where-Object { Test-Path -LiteralPath $_ })
+    $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check the settings')
+    Assert-Dlss5Equal $process.ExitCode 4 "The unadopted LF copy ran: $($process.StandardOutput) $($process.StandardError)"
+    $created = @($shared | Where-Object { (Test-Path -LiteralPath $_) -and $_ -notin $before })
+    Assert-Dlss5Equal $created.Count 0 "The refusal of the unadopted LF copy created shared state: $($created -join ', ')"
+    Assert-Dlss5True ($process.StandardError.Contains($script:PluriBotLocalEngineUnadoptedMessage) -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The unadopted LF copy was not refused with the adoption message before its repair: $($process.StandardOutput) $($process.StandardError)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $lf) 'The refusal rewrote the unadopted LF copy.'
+    Assert-Dlss5NoReplacementLeftovers $fixture.Game
+}
+
+Invoke-Dlss5Case 'line endings an LF copy under another name than its mission declares is told to rename itself before the repair writes it' {
+    # A Git checkout without CRLF conversion of a copy kept under its old name; startup would refuse it under that name with nothing written.
+    $fixture = New-Dlss5IsolatedLaunchFixture -Name 'line-endings-misnamed'
+    $lf = ConvertTo-Dlss5TestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))
+    $misnamed = Join-Path $fixture.Game 'DLSS5-ADDER.cmd'
+    Remove-Item -LiteralPath $fixture.Updater
+    [IO.File]::WriteAllBytes($misnamed, $lf)
+    $fixture.Updater = $misnamed
+    $shared = @((Join-Path $fixture.MachineDirectory '.bootstrap.lock'), (Join-Path $fixture.MachineDirectory 'guards'))
+    $before = @($shared | Where-Object { Test-Path -LiteralPath $_ })
+    $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('check the settings')
+    Assert-Dlss5Equal $process.ExitCode 4 "The misnamed LF copy ran: $($process.StandardOutput) $($process.StandardError)"
+    $created = @($shared | Where-Object { (Test-Path -LiteralPath $_) -and $_ -notin $before })
+    Assert-Dlss5Equal $created.Count 0 "The refusal of the misnamed LF copy created shared state: $($created -join ', ')"
+    Assert-Dlss5True ($process.StandardError.Contains('Rename DLSS5-ADDER.cmd to DLSS5-Bot.cmd') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The misnamed LF copy was not told to rename itself before its repair: $($process.StandardOutput) $($process.StandardError)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($misnamed)) -Right $lf) 'The refusal rewrote the misnamed LF copy.'
+    Assert-Dlss5NoReplacementLeftovers $fixture.Game
+}
+
 function New-Dlss5TrackedLfFixture {
     param([Parameter(Mandatory=$true)][string]$Name, [switch]$Trusted)
 

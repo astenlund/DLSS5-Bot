@@ -431,9 +431,10 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
 Invoke-Dlss5Case 'guard adoption refuses another holder and runs under its ancestor session''s hold' {
     $fixture = New-Dlss5IsolatedLaunchFixture -Name 'guard-adoption'
     $null = Get-Dlss5LaunchStatus $fixture
-    $later = New-Dlss5LaterVersionBytes
+    # Adoption takes a local engine at the copy's own release, so the candidate is a local build of a changed engine.
+    $later = New-Dlss5LocalEngineBytes ([IO.File]::ReadAllBytes($fixture.Updater))
     $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $later
-    $candidateDirectory = Join-Path $fixture.MachineDirectory 'development'
+    $candidateDirectory = Join-Path $fixture.MachineDirectory 'local-builds'
     New-Item -ItemType Directory -Force $candidateDirectory | Out-Null
     $candidate = Join-Path $candidateDirectory 'DLSS5-Bot.candidate.cmd'
     [IO.File]::WriteAllBytes($candidate, $later)
@@ -472,7 +473,7 @@ Invoke-Dlss5Case 'guard adoption refuses another holder and runs under its ances
     try {
         $child = ConvertFrom-Json ([IO.File]::ReadAllText($holder.Result))
         Assert-Dlss5Equal ([int]$child.code) 0 "Adoption inside the holding session failed: $($child.out) $($child.err)"
-        Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))).Version $script:LaterVersion 'Adoption inside the holding session did not update the copy.'
+        Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))).EngineSha256 $laterIdentity.EngineSha256 'Adoption inside the holding session did not adopt the local engine.'
         $record = Invoke-Dlss5WithLocalAppData -Path $fixture.LocalAppData -Action { ConvertFrom-PluriBotJsonObject -Bytes ([IO.File]::ReadAllBytes((Get-PluriBotGuardRecordPath (Get-PluriBotGuardToken $fixture.Updater)))) -Limit 4096 }
         Assert-Dlss5Equal $record['pid'].GetInt32() $holder.ProcessId 'Adoption under its ancestor''s hold changed the ancestor''s record.'
     }

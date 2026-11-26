@@ -19,9 +19,9 @@ function ConvertTo-Dlss5PackageBytes {
 }
 
 function New-Dlss5StateLines {
-    param([bool]$Armed = $false, [bool]$MissionEdited = $false, $ReplacedMissionHash = $null, $Update = $null, $OwnRelease = $null)
+    param([bool]$Armed = $false, [bool]$MissionEdited = $false, $ReplacedMissionHash = $null, $Update = $null, $OwnRelease = $null, $ReleaseMissionHash = $null, $KeptRelease = $null)
 
-    return ConvertTo-PluriBotStateBody ([pscustomobject]@{ Empty = $false; Armed = $Armed; MissionEdited = $MissionEdited; ReplacedMissionHash = $ReplacedMissionHash; OwnRelease = $OwnRelease; Update = $Update })
+    return ConvertTo-PluriBotStateBody ([pscustomobject]@{ Empty = $false; Armed = $Armed; MissionEdited = $MissionEdited; ReplacedMissionHash = $ReplacedMissionHash; OwnRelease = $OwnRelease; ReleaseMissionHash = $ReleaseMissionHash; KeptRelease = $KeptRelease; Update = $Update })
 }
 
 function New-Dlss5PackageVariant {
@@ -41,10 +41,11 @@ function New-Dlss5PackageVariant {
 }
 
 function New-Dlss5TrustFixture {
-    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null)
+    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null, [hashtable]$Local = @{})
 
     # Engine-file trust records. A release record's key is a pair, or an engine version that stands for that version with the candidate's
     # mission version. Without -History, each engine record joins the DLSS mission's history, as a verified DLSS copy's admission adds it.
+    # -Local maps a local engine's hash to its engine version, as its adoption records it.
     if ($null -eq $Notes) {
         $Notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         $Notes['schema_version'] = '1'
@@ -54,6 +55,7 @@ function New-Dlss5TrustFixture {
         $Notes["release_trust.$pair"] = $Whole[$key]
     }
     foreach ($version in $Engine.Keys) { $Notes["engine_trust.$version"] = $Engine[$version] }
+    foreach ($hash in $Local.Keys) { $Notes["local_engine.$hash"] = [string]$Local[$hash] }
     if ($null -eq $History) { $History = $(if ($Engine.Count -gt 0) { @{ 'dlss5' = @($Engine.Keys) } } else { @{} }) }
     foreach ($mission in $History.Keys) {
         $versions = @($History[$mission])
@@ -75,14 +77,14 @@ function New-Dlss5LegacyMachineNotes {
 }
 
 function Write-Dlss5MachineTrustFixture {
-    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null)
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, [hashtable]$Local = @{})
 
     # Adds the records to the store's engine file, keeping what it already holds, in a store that carries the test-store marker.
     New-Item -ItemType Directory -Force (Join-Path $MachineDirectory 'engine') | Out-Null
     [IO.File]::WriteAllText((Join-Path $MachineDirectory 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
     $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
     $existing = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { $null }
-    $fixture = New-Dlss5TrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing
+    $fixture = New-Dlss5TrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing -Local $Local
     $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
     [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
@@ -165,6 +167,24 @@ function New-Dlss5MarkedBytes {
         $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
         $lines.Insert($declaration + 1, $prefix + $Mark)
     }
+
+    return ConvertTo-Dlss5PackageBytes $lines
+}
+
+# A local build of the package with a changed engine, in published form: its STATE emptied, the given mark set (the local mark unless
+# stated, none for $null), and a comment line added to the payload, which changes the engine hash and nothing the engine runs.
+function New-Dlss5LocalEngineBytes {
+    param([Parameter(Mandatory=$true)][byte[]]$Bytes, [AllowNull()][string]$Mark = 'local', [string]$Change = 'a local engine change')
+
+    $lines = Get-Dlss5PackageLines (Set-PluriBotPackageSections -Bytes $Bytes -Bodies ([ordered]@{ STATE = [string[]]@() }))
+    $prefix = 'rem PLURI_BOT_' + 'BUILD='
+    $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($prefix, [StringComparison]::Ordinal) })
+    if ($present -ge 0) { $lines.RemoveAt($present) }
+    if (-not [string]::IsNullOrEmpty($Mark)) {
+        $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
+        $lines.Insert($declaration + 1, $prefix + $Mark)
+    }
+    $lines.Insert($lines.IndexOf('### === POWERSHELL_PAYLOAD_' + 'END ==='), '# ' + $Change)
 
     return ConvertTo-Dlss5PackageBytes $lines
 }
@@ -989,7 +1009,7 @@ Invoke-Dlss5Case 'package runs only under the file name its mission declares' {
     $fixture.Updater = $misnamed
     $refused = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-status')
     Assert-Dlss5Equal $refused.ExitCode 4 'A copy under another name ran.'
-    Assert-Dlss5True $refused.StandardError.Contains('This copy''s mission declares the file name DLSS5-Bot.cmd, so it runs only under that name. Rename DLSS5-ADDER.cmd to DLSS5-Bot.cmd, and DLSS5-ADDER.cmd.bkp to DLSS5-Bot.cmd.bkp if it exists, then run it again. Nothing was written.') "The misnamed copy was not told to rename itself: $($refused.StandardError)"
+    Assert-Dlss5True $refused.StandardError.Contains('This copy''s mission declares the file name DLSS5-Bot.cmd, so it runs only under that name. Rename DLSS5-ADDER.cmd to DLSS5-Bot.cmd, and DLSS5-ADDER.cmd.bkp to DLSS5-Bot.cmd.bkp and DLSS5-ADDER.cmd.engine.bkp to DLSS5-Bot.cmd.engine.bkp where they exist, then run it again. Nothing was written.') "The misnamed copy was not told to rename itself: $($refused.StandardError)"
     Assert-Dlss5Equal (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'engine')) $false 'The misnamed copy wrote engine state.'
     $changes = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-session-changes', $misnamed)
     Assert-Dlss5Equal $changes.ExitCode 2 'A game-local command accepted a copy under another name.'
@@ -1202,43 +1222,35 @@ Invoke-Dlss5Case 'package file roles are case-sensitive in both readings' {
     }
 }
 
-Invoke-Dlss5Case 'package adoption into the shared slot itself reports success' {
+Invoke-Dlss5Case 'package adoption refuses the shared slot as its target' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'package-adopt-slot') 'localappdata'
     $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
     $slot = Join-Path $store 'DLSS5-Bot.cmd'
-    # Adoption records engine trust only for the running engine, so the run stands in for the later version adopting over the candidate
-    # in the slot.
+    # A local engine is adopted into a game copy only, so the slot stays the published release whatever the candidate.
     [IO.File]::WriteAllBytes($slot, $script:CandidateBytes)
-    $laterBytes = New-Dlss5VersionBytes $script:LaterVersion
-    $later = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
-    # Only a recorded release fills the slot, so both the slot's release and the adopted one are recorded.
-    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256; $script:LaterVersion = $later.Sha256 }
+    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+    $localBytes = New-Dlss5LocalEngineBytes $script:CandidateBytes
     $candidatePath = Join-Path $store 'DLSS5-Bot.candidate.cmd'
-    [IO.File]::WriteAllBytes($candidatePath, $laterBytes)
-    $hash = $later.Sha256
+    [IO.File]::WriteAllBytes($candidatePath, $localBytes)
+    $hash = (Get-PluriBotBootstrapIdentity -Bytes $localBytes).Sha256
     $priorOut = [Console]::Out
     $priorError = [Console]::Error
     $output = [IO.StringWriter]::new()
     $errors = [IO.StringWriter]::new()
-    $savedVersion = $script:PluriBotEngineVersion
     try {
         [Console]::SetOut($output)
         [Console]::SetError($errors)
-        $savedEngine = Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue
-        $script:PluriBotExecutingEngineSha256 = $later.EngineSha256
-        $script:PluriBotEngineVersion = $script:LaterVersion
         $code = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Invoke-PluriBotBootstrapAdoption -CandidatePath $candidatePath -TargetPath $slot -ExpectedHash $hash }
+        $trust = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { (Read-PluriBotTrustState).Trust }
     }
     finally {
-        $script:PluriBotEngineVersion = $savedVersion
-        $script:PluriBotExecutingEngineSha256 = $savedEngine
         [Console]::SetOut($priorOut)
         [Console]::SetError($priorError)
     }
-    Assert-Dlss5Equal $code 0 "Adoption into the slot itself did not report success: $output $errors"
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right $laterBytes) 'The slot does not hold the adopted published form.'
-    Assert-Dlss5True $output.ToString().Contains("Previous version: $($script:CandidateVersion).") "Adoption did not report the slot's previous version: $output"
+    Assert-Dlss5True ($code -eq 6 -and $errors.ToString().Contains('A local engine is adopted into a game copy only')) "Adoption into the slot was not refused with its reason: $code $output $errors"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right $script:CandidateBytes) 'A refused slot adoption changed the slot.'
+    Assert-Dlss5Equal $trust.LocalEngines.Count 0 'A refused slot adoption wrote a local engine record.'
 }
 
 Invoke-Dlss5Case 'package a skipped game-copy update still promotes the slot from a newer stage' {

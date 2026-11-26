@@ -1414,19 +1414,26 @@ try {
             $diagnosis = [pscustomobject]@{ Reason = 'git-unavailable'; Evidence = 'fixture' }
             $started = Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false
             Assert-Dlss5Equal $started.Diagnosis.Reason 'git-unavailable' 'A matching trusted canonical blocked a diagnosis-only launch.'
-            # Same version, different bytes: a conflicting canonical copy.
+            # Same version, other engine bytes: a canonical copy whose engine collides with this machine's record for its version is not
+            # this copy's conflict, so the trusted copy still runs, while unavailable shared paths still refuse the launch.
             $text = [IO.File]::ReadAllText($UpdaterPath, [Text.UTF8Encoding]::new($false, $true))
             [IO.File]::WriteAllText($canonicalPath, $text.Insert($text.IndexOf("`r`n", [StringComparison]::Ordinal) + 2, "rem DLSS5 conflicting canonical`r`n"), [Text.UTF8Encoding]::new($false))
-            foreach ($case in @(@('available', 'Equal-version bootstrap conflict'), @('unavailable', 'Unavailable shared paths cannot authorize this launch'))) {
-                if ($case[0] -ceq 'unavailable') {
-                    Assert-Dlss5Equal (Test-Path -LiteralPath (Get-PluriBotStorePath 'updates')) $false 'Fixture unexpectedly has an updates directory.'
-                    [IO.File]::WriteAllText((Get-PluriBotStorePath 'updates'), "not a directory`r`n")
-                }
-                $message = ''
-                try { [void](Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false) }
-                catch { $message = $_.Exception.Message }
-                Assert-Dlss5True $message.StartsWith($case[1], [StringComparison]::Ordinal) "A conflicting canonical with $($case[0]) shared paths admitted a diagnosis-only launch: [$message]"
-            }
+            $started = Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false
+            Assert-Dlss5Equal $started.Diagnosis.Reason 'git-unavailable' 'A canonical copy whose engine collides with this machine''s record blocked a diagnosis-only launch.'
+            # Where this machine records no engine for that version, the same pair of copies is still the equal-version conflict.
+            $unrecorded = (Read-PluriBotTrustState).Trust
+            $unrecorded.EngineEntries.Remove([int]$executing.Version)
+            $canonical = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($canonicalPath))
+            $message = ''
+            try { $null = Get-PluriBotReconciliationDecision -Executing $executing -Local $executing -Canonical $canonical -Stage $null -Trust $unrecorded }
+            catch [IO.InvalidDataException] { $message = $_.Exception.Message }
+            Assert-Dlss5True $message.StartsWith('Equal-version bootstrap conflict', [StringComparison]::Ordinal) "A conflicting canonical at a version without an engine record was not refused: [$message]"
+            Assert-Dlss5Equal (Test-Path -LiteralPath (Get-PluriBotStorePath 'updates')) $false 'Fixture unexpectedly has an updates directory.'
+            [IO.File]::WriteAllText((Get-PluriBotStorePath 'updates'), "not a directory`r`n")
+            $message = ''
+            try { [void](Invoke-PluriBotDiagnosisStartup -Path $local -Executing $executing -Diagnosis $diagnosis -Reexecuted $false) }
+            catch { $message = $_.Exception.Message }
+            Assert-Dlss5True $message.StartsWith('Unavailable shared paths cannot authorize this launch', [StringComparison]::Ordinal) "A conflicting canonical with unavailable shared paths admitted a diagnosis-only launch: [$message]"
         }
     }
 
@@ -1680,7 +1687,7 @@ public static class Dlss5AbandonedMutexFixture
 
     Invoke-Dlss5Case 'engine history is kept per mission' {
         $trust = Get-PluriBotTrustMap -Notes ([ordered]@{ 'engine_trust.3' = ('3' * 64); 'engine_trust.5' = ('5' * 64); 'mission_engines.dlss5' = '3'; 'mission_engines.hello-world' = '5' })
-        $identity = { param([int]$Version, [string]$MissionId, [string]$Engine) [pscustomobject]@{ Version = $Version; MissionId = $MissionId; MissionVersion = 1; EngineSha256 = $Engine; Sha256 = ('0' * 64); PublishedSha256 = ('0' * 64); State = (New-PluriBotEmptyState) } }
+        $identity = { param([int]$Version, [string]$MissionId, [string]$Engine) [pscustomobject]@{ Version = $Version; MissionId = $MissionId; MissionVersion = 1; EngineSha256 = $Engine; Mark = $null; Sha256 = ('0' * 64); PublishedSha256 = ('0' * 64); State = (New-PluriBotEmptyState) } }
         # Another mission's newer engine does not raise the DLSS maximum, so a DLSS engine above the DLSS history is still new for it.
         Assert-Dlss5Equal (Get-PluriBotEngineAdmission -Identity (& $identity 4 'dlss5' ('4' * 64)) -Trust $trust).Action 'first-use' 'Another mission''s engine history blocked a newer DLSS engine.'
         Assert-Dlss5Equal (Get-PluriBotEngineAdmission -Identity (& $identity 5 'dlss5' ('5' * 64)) -Trust $trust).Action 'trusted' 'A recorded engine above the DLSS history was not trusted for the DLSS mission.'
@@ -1703,7 +1710,7 @@ public static class Dlss5AbandonedMutexFixture
         $notes = [ordered]@{ bootstrap_highest_version_seen = '17'; 'bootstrap_checksum.17' = ('a' * 64); bootstrap_engine_highest_version_seen = '17'; 'bootstrap_engine_checksum.17' = ('b' * 64) }
         $trust = Get-PluriBotTrustMap -Notes $notes
         Assert-Dlss5True ($trust.EngineEntries.Count -eq 0 -and $trust.Releases.Count -eq 0 -and $trust.MissionEngines.Count -eq 0 -and $trust.LocalEngines.Count -eq 0) 'Legacy trust keys were read as trust.'
-        $identity = [pscustomobject]@{ Version = 17; MissionId = 'dlss5'; MissionVersion = 1; EngineSha256 = ('b' * 64); Sha256 = ('a' * 64); PublishedSha256 = ('a' * 64) }
+        $identity = [pscustomobject]@{ Version = 17; MissionId = 'dlss5'; MissionVersion = 1; EngineSha256 = ('b' * 64); Mark = $null; Sha256 = ('a' * 64); PublishedSha256 = ('a' * 64) }
         Assert-Dlss5Equal (Test-PluriBotEngineTrusted $identity $trust) $false 'A legacy engine checksum trusted an engine.'
         Assert-Dlss5Equal (Test-PluriBotIdentityTrusted $identity $trust) $false 'A legacy checksum trusted a release.'
         # A write of other keys keeps them as they are, and one that would change, remove or add a legacy key is refused.
@@ -2888,7 +2895,9 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $bootstrapText = [regex]::Replace($sectionText['bootstrap-changes'], '\s+', ' ')
         foreach ($rule in @(
             'Preserve the files named by game_notes_path, machine_notes_path, and project_knowledge_path in the state block',
-            'An approved bootstrap change must name both the shared AppData canonical and game-local destinations',
+            'An approved bootstrap change names the game-local destination in its exact diff, behavior, and risk explanation. Adoption writes only this game copy',
+            'Never change the engine version declarations',
+            '--internal-assemble, the absolute path of the `mission` subfolder, the kind `local`',
             'invoke that candidate with --internal-adopt-bootstrap',
             'Only adoption exit 0 proves success.',
             'Never prompt while either lock is held.'
@@ -3191,6 +3200,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
     . (Join-Path $PSScriptRoot 'Test-DLSS5HostModel.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Package.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Releases.ps1')
+    . (Join-Path $PSScriptRoot 'Test-DLSS5LocalEngine.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Configure.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Guard.ps1')
     . (Join-Path $PSScriptRoot 'Test-DLSS5Stores.ps1')
