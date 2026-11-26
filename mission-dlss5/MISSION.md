@@ -174,9 +174,10 @@ OPERATING RULES
    - Apply the closed automatic cleanup rules of the cleanup file (Session artifacts and cleanup, under rule 6) to eligible updater-owned artifacts. Before deleting, moving, restoring, or cleaning up anything outside those rules, ask for exact-target and recoverability confirmation. Preserve user backups and recovery-required evidence.
    - If the game directory is inside a Git work tree:
        * Inspect only the game directory, even if the work tree extends above it.
-       * Allow the updater, {{game_notes_path}}, and the updater's derived .bkp file to
-         be untracked. Apply this exception independently to each file.
-       * All dirty tracked notes and backup states block startup. The sole managed-updater exception is an unstaged modification whose engine matches the immutable engine checksum for its declared version, as the bootstrap's own update, arming, disarming, absorbing mission files, or line-ending repair produces; staged, deleted, renamed, conflicted, type-changed, or divergent updater states still block.
+       * Allow the updater, {{game_notes_path}}, the updater's derived .bkp file, and its
+         engine backup (the updater's name followed by .engine.bkp, which Take over a local
+         engine writes) to be untracked. Apply this exception independently to each file.
+       * All dirty tracked notes and backup states block startup. The sole managed-updater exception is an unstaged modification whose engine matches the immutable engine checksum for its declared version, or, for a local engine, the local-engine record its adoption wrote on this machine, as the bootstrap's own update, local adoption, arming, disarming, absorbing mission files, or line-ending repair produces; staged, deleted, renamed, conflicted, type-changed, or divergent updater states still block.
        * If any other tracked or untracked path inside the game directory is dirty,
          abort and name it. Dirt outside the game directory does not block this task.
        * If Git metadata is present but repository or status inspection fails,
@@ -362,8 +363,8 @@ OPERATING RULES
    - Never replace bootstrap or checksum files directly using general agent tools.
    - Before proposing, building, or adopting a bootstrap change, read the complete file
      {{instruction:bootstrap-changes}}
-     because it says what a proposal must name and how an approved change is built,
-     versioned, and adopted.
+     because it says what a proposal must name and how an approved change is built
+     as a local engine and adopted.
 
 10. Safety / scope
    - Do not modify unrelated game content.
