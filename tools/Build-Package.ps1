@@ -65,7 +65,8 @@ $expectedMark = if ($kind -ceq 'release') { $null } else { $kind }
 if ($identity.EngineSha256 -cne $engineSha256) { throw "The package engine $($identity.EngineSha256) differs from the engine file $engineSha256." }
 if ($identity.Sha256 -cne $identity.PublishedSha256 -or $identity.MissionId -cne 'dlss5' -or $identity.Mark -cne $expectedMark) { throw "The package is not a published DLSS package of the $kind kind." }
 if ($source.kind -ceq 'pin' -and $identity.Version -ne [int]$pin.engine_version) { throw "The vendored engine is version $($identity.Version), but its pin names $($pin.engine_version)." }
-# Assembly embeds every file in the mission folder, so the record says whether that folder matched this repository's HEAD.
+# Assembly embeds the mission folder's files, apart from the Explorer metadata it skips, so the record says whether that folder matched
+# this repository's HEAD; such metadata counts as a difference here.
 $missionStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- mission-dlss5)
 if ($LASTEXITCODE -ne 0) { throw "Git cannot read the status of $repository" }
 $utf8 = [Text.UTF8Encoding]::new($false)
