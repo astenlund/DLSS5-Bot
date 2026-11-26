@@ -394,15 +394,18 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
     New-Item -ItemType Directory -Force $store | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
     Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
-    $null = Write-Dlss5StageFixture -MachineDirectory $store -Bytes (New-Dlss5LaterVersionBytes)
+    $stage = Write-Dlss5StageFixture -MachineDirectory $store -Bytes (New-Dlss5LaterVersionBytes)
     $reconcile = {
         $priorOut = [Console]::Out
         $output = [IO.StringWriter]::new()
         try {
             [Console]::SetOut($output)
+            # Startup reads the running engine's hash, which only a launch sets; the copy runs the candidate's engine.
+            $priorEngine = Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            $script:PluriBotExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
             $result = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Invoke-PluriBotStartupReconciliation -Path $packagePath -Executing (Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath) }
         }
-        finally { [Console]::SetOut($priorOut) }
+        finally { [Console]::SetOut($priorOut); $script:PluriBotExecutingEngineSha256 = $priorEngine }
 
         return [pscustomobject]@{ Result = $result; Output = $output.ToString() }
     }
@@ -423,7 +426,10 @@ Invoke-Dlss5Case 'guard skips a startup update while the folder is held and appl
     }
     finally { $squatter.Dispose() }
     $applied = & $reconcile
-    Assert-Dlss5True ($applied.Result.Reexecute -and $applied.Output.Contains('DLSS5-Bot update: v')) "The update was not applied once the folder was free: $($applied.Output)"
+    Assert-Dlss5True $applied.Result.Reexecute "The update was not applied once the folder was free: $($applied.Output)"
+    # The update line names the copy's own verified release and the staged release it takes, each as its pair.
+    $expectedLine = 'DLSS5-Bot update: v' + (Get-PluriBotPairKey $script:CandidateIdentity) + ' to v' + (Get-PluriBotPairKey $stage) + ', SHA-256 '
+    Assert-Dlss5True $applied.Output.Contains($expectedLine) "The update line does not name the releases as pairs ($expectedLine): $($applied.Output)"
     Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath))).Version $script:LaterVersion 'The game copy was not updated.'
     Assert-Dlss5Equal $script:PluriBotGuardHolds.Count 0 'The startup update left the guard held.'
 }
