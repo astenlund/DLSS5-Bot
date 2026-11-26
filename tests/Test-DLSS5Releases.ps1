@@ -205,6 +205,8 @@ Invoke-Dlss5Case 'releases staging orders the latest release by the pair' {
     $higher = (New-Dlss5TrustFixture -Whole @{ '1-1' = ('a' * 64); '1-2' = ('b' * 64) }).Trust
     $engineTwo = (New-Dlss5TrustFixture -Engine @{ 2 = ('e' * 64) }).Trust
     $fresh = (New-Dlss5TrustFixture).Trust
+    # First use of an unmarked draft at engine version 1 recorded its own engine for that version.
+    $otherEngine = (New-Dlss5TrustFixture -Whole @{ '1-1' = ('a' * 64) } -Engine @{ 1 = ('d' * 64) }).Trust
     $rows = @(
         , @('a mission-only release over its own release', (& $release 1 2 ('b' * 64)), (& $state $recorded), (& $current '1-1'), 'staged', $true)
         , @('an engine-only release over its own release', (& $release 2 1 ('c' * 64)), (& $state $recorded), (& $current '1-1'), 'staged', $true)
@@ -216,6 +218,7 @@ Invoke-Dlss5Case 'releases staging orders the latest release by the pair' {
         , @('a release whose bytes are the unedited copy''s own', (& $release 1 1), (& $state $fresh), (& $current 'none' 1 ('a' * 64) $true), 'own-release', $true)
         , @('a release the slot already holds', (& $release 1 2 ('b' * 64)), (& $state $higher (& $release 1 2 ('b' * 64))), (& $current '1-1'), 'no-update', $false)
         , @('a recorded release with other bytes', (& $release 1 1 ('f' * 64)), (& $state $recorded), (& $current 'none'), 'integrity-collision', $false)
+        , @('a release whose engine version this machine records with another engine', (& $release 1 2 ('b' * 64)), (& $state $otherEngine), (& $current '1-1'), 'integrity-collision', $false)
         , @('a release beside a blocked stage', (& $release 1 2 ('b' * 64)), (& $state $recorded $null ([pscustomobject]@{ Kind = 'blocked'; Reason = 'The stage has a staged file but no metadata.'; Identity = $null })), (& $current '1-1'), 'stage-blocked', $false)
     )
     foreach ($row in $rows) {
@@ -223,6 +226,10 @@ Invoke-Dlss5Case 'releases staging orders the latest release by the pair' {
         $decision = Get-PluriBotStageDecision -Remote $row[1] -State $row[2] -Current $row[3]
         Assert-Dlss5True ($decision.Action -ceq $row[4] -and [bool]$decision.RecordTrust -eq $row[5]) "$($row[0]): the decision was $($decision.Action) with RecordTrust $($decision.RecordTrust), not $($row[4]) with $($row[5])."
     }
+    $engineCollision = Get-PluriBotStageDecision -Remote (& $release 1 2 ('b' * 64)) -State (& $state $otherEngine) -Current (& $current '1-1')
+    Assert-Dlss5True ($engineCollision.TrustedSha256 -ceq ('d' * 64) -and $engineCollision.RemoteSha256 -ceq ('e' * 64) -and $engineCollision.Reason.Contains('the engine SHA-256 this machine records for engine version 1')) "An engine collision did not name the recorded and fetched engines: $($engineCollision.Reason)"
+    $notice = Get-PluriBotUpdateNotice -Status ([ordered]@{ state = 'failed'; failure_category = 'integrity-collision'; remote_release = '1-2'; trusted_sha256 = ('d' * 64); remote_sha256 = ('e' * 64) })
+    Assert-Dlss5True ($notice.Contains('for that release or for its engine version') -and $notice.Contains('Recorded SHA-256: ' + ('d' * 64)) -and $notice.Contains('Fetched SHA-256: ' + ('e' * 64))) "The integrity notice does not cover an engine collision: $notice"
     $refused = Get-PluriBotStageDecision -Remote (& $release 2 1 ('c' * 64)) -State (& $state $higher) -Current (& $current '1-2')
     Assert-Dlss5True $refused.Reason.Contains('Release v2-1 is lower than mission version 2 of a release this machine has recorded.') "A release lower than a recorded one did not say so: $($refused.Reason)"
     $blocked = Get-PluriBotStageDecision -Remote (& $release 1 2 ('b' * 64)) -State (& $state $recorded $null ([pscustomobject]@{ Kind = 'blocked'; Reason = 'The stage has a staged file but no metadata.'; Identity = $null })) -Current (& $current '1-1')
