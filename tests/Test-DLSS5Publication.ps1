@@ -282,3 +282,20 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     $trust = & $trustOf 'superseded'
     Assert-Dlss5True ((& $releaseTrusted $trust) -and $trust.Releases[$successorPair] -ceq $successorIdentity.PublishedSha256) 'The successor''s install did not record it beside the earlier release.'
 }
+
+Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {
+    # The workflows run on GitHub, so the case reads what they run: the tag's workflow creates a draft and never publishes, and the one
+    # command that publishes a draft runs only in the publish workflow, which only a dispatch starts and whose runs share one concurrency group.
+    $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $read = { param($Name) [IO.File]::ReadAllText((Join-Path $repository $Name)) }
+    $release = & $read '.github\workflows\release.yml'
+    $publish = & $read '.github\workflows\publish.yml'
+    Assert-Dlss5True ($release.Contains("push:`r`n    tags:") -and -not $release.Contains('workflow_dispatch') -and $release.Contains('./tools/Test-Publication.ps1') -and $release.Contains('./tools/New-DraftRelease.ps1') -and -not $release.Contains('Publish-Draft')) 'The tag''s workflow does not build, check and draft only.'
+    Assert-Dlss5True ($publish.Contains("workflow_dispatch:") -and -not $publish.Contains('push:') -and $publish.Contains("concurrency:`r`n  group: dlss5-bot-publication`r`n  cancel-in-progress: false") -and $publish.Contains('./tools/Publish-Draft.ps1')) 'The publish workflow is not dispatched alone in its concurrency group.'
+    Assert-Dlss5True ((& $read 'tools\New-DraftRelease.ps1').Contains(' --draft --verify-tag ')) 'The draft step does not create a draft.'
+    $publishing = @(Get-ChildItem -LiteralPath (Join-Path $repository 'tools') -Filter '*.ps1' -File | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('--draft=false') } | ForEach-Object { $_.Name })
+    Assert-Dlss5Equal ($publishing -join ',') 'Publish-Draft.ps1' 'A tool other than the publish workflow''s publishes a draft.'
+    # The publish step reruns the checks on the draft's own asset before it publishes.
+    $draft = & $read 'tools\Publish-Draft.ps1'
+    Assert-Dlss5True ($draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -ge 0 -and $draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -lt $draft.IndexOf('--draft=false', [StringComparison]::Ordinal)) 'The publish step does not rerun the checks before it publishes.'
+}
