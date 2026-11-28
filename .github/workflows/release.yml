@@ -1,0 +1,32 @@
+name: Release draft
+
+# A pushed release tag builds the package from the tagged commit with the pinned engine, runs the publication checks and creates the
+# release as a draft. Publishing it is a separate step the author approves (publish.yml).
+on:
+  push:
+    tags:
+      - 'v*-*'
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package from the pinned engine
+        shell: pwsh
+        run: ./tools/Build-Package.ps1
+      - name: Run the publication checks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/Test-Publication.ps1 -Tag $env:RELEASE_TAG
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/New-DraftRelease.ps1 -Tag $env:RELEASE_TAG

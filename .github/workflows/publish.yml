@@ -1,0 +1,32 @@
+name: Publish release
+
+# Started by tools/Publish-Release.ps1 once the author approves the draft. Every run shares one concurrency group, so the final checks
+# and the publication of one candidate never overlap another DLSS publication run.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag, v<engine>-<mission>'
+        required: true
+        type: string
+
+concurrency:
+  group: dlss5-bot-publication
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: Recheck and publish the draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: ./tools/Publish-Draft.ps1 -Tag $env:RELEASE_TAG
