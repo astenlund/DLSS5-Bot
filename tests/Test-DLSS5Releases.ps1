@@ -4,35 +4,6 @@
 $script:ReleaseApi = 'https://api.github.com/repos/astenlund/DLSS5-Bot'
 $script:ReleaseAssetHost = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/'
 
-function ConvertTo-Dlss5UnmarkedBytes {
-    param([Parameter(Mandatory=$true)][byte[]]$Bytes, [AllowNull()][string]$Mark = $null)
-
-    # The package with its build mark removed, as a release build has none, or replaced by the given mark.
-    $lines = Get-Dlss5PackageLines $Bytes
-    $prefix = 'rem PLURI_BOT_' + 'BUILD='
-    $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($prefix, [StringComparison]::Ordinal) })
-    if ($present -ge 0) { $lines.RemoveAt($present) }
-    if (-not [string]::IsNullOrEmpty($Mark)) {
-        $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
-        $lines.Insert($declaration + 1, $prefix + $Mark)
-    }
-
-    return ConvertTo-Dlss5PackageBytes $lines
-}
-
-function New-Dlss5ProjectVariantBytes {
-    param([Parameter(Mandatory=$true)][hashtable]$Fields, [byte[]]$Bytes = $script:CandidateBytes)
-
-    # The package, the candidate by default, with fields of its PROJECT.json set, or removed where the value is null, unmarked, as a
-    # release would carry it.
-    $source = Get-PluriBotBootstrapIdentity -Bytes $Bytes
-    $project = $script:PackageUtf8.GetString($source.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
-    foreach ($name in $Fields.Keys) { if ($null -eq $Fields[$name]) { $project.Remove($name) } else { $project[$name] = $Fields[$name] } }
-    $bytes = New-Dlss5PackageVariant -Bytes $Bytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) })
-
-    return ConvertTo-Dlss5UnmarkedBytes $bytes
-}
-
 function Write-Dlss5RecordedRelease {
     param(
         [Parameter(Mandatory=$true)][string]$Folder,
@@ -573,6 +544,44 @@ Invoke-Dlss5Case 'releases an interrupted stage write resumes only from a comman
             Assert-Dlss5True ($resumed.State -ceq 'staged' -and (& $kind).Kind -ceq 'trusted') 'The stage write stopped before its record was not resumed.'
         }
     }
+}
+
+Invoke-Dlss5Case 'releases a startup resumes an interrupted stage write without recovery commands and reports a blocked stage' {
+    $root = Join-Path $script:ScratchRoot 'releases-startup-stage'
+    $game = Join-Path $root 'game'
+    New-Item -ItemType Directory -Force $game | Out-Null
+    $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
+    [IO.File]::WriteAllBytes($packagePath, $script:CandidateBytes)
+    $localAppData = Join-Path $root 'localappdata'
+    $store = Join-Path $localAppData 'Pluri-Bot'
+    New-Item -ItemType Directory -Force (Join-Path $store 'updates') | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
+    $next = New-Dlss5ProjectVariantBytes @{ mission_version = ([int]$script:CandidateIdentity.MissionVersion + 1) }
+    $nextIdentity = Get-PluriBotBootstrapIdentity -Bytes $next
+    Write-Dlss5MachineTrustFixture -MachineDirectory $store -Whole @{ (Get-PluriBotPairKey $script:CandidateIdentity) = $script:CandidateIdentity.Sha256; (Get-PluriBotPairKey $nextIdentity) = $nextIdentity.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+    $command = Join-Path $store 'updates\DLSS5-Bot.staged.cmd'
+    $startup = {
+        $priorOut = [Console]::Out
+        $output = [IO.StringWriter]::new()
+        $savedEngine = Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        try {
+            [Console]::SetOut($output)
+            $script:PluriBotExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
+            $null = Invoke-Dlss5WithLocalAppData -Path $localAppData -Action { Invoke-PluriBotStartupReconciliation -Path $packagePath -Executing (Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath) }
+        }
+        finally { [Console]::SetOut($priorOut); $script:PluriBotExecutingEngineSha256 = $savedEngine }
+
+        return $output.ToString()
+    }
+    # A command a stopped stage write left without its record, proven by its release record, is discarded without recovery commands.
+    [IO.File]::WriteAllBytes($command, $next)
+    $text = & $startup
+    Assert-Dlss5True (-not (Test-Path -LiteralPath $command) -and -not $text.Contains('Move-Item -LiteralPath')) "The startup did not resume the interrupted stage write quietly: $text"
+    # A file it cannot prove is kept, and the startup gives the stage's reason before its recovery commands.
+    [IO.File]::WriteAllText($command, "not a release`r`n")
+    $text = & $startup
+    Assert-Dlss5True ($text.Contains('The staged update cannot be used: The stage has a staged file but no metadata.') -and $text.Contains('Move-Item -LiteralPath')) "The startup did not report the blocked stage: $text"
+    Assert-Dlss5Equal ([IO.File]::ReadAllText($command)) "not a release`r`n" 'The startup did not keep the unproven stage file.'
 }
 
 Invoke-Dlss5Case 'releases the update channel names pairs and a legacy channel is stale' {

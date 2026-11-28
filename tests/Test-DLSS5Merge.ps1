@@ -312,6 +312,10 @@ Invoke-Dlss5Case 'merge ends as Take for the release''s mission, writes nothing 
     Assert-Dlss5True (($result.Same.Seen.Folders -join ',') -ceq 'edited,merged,release' -and $result.Same.Seen.Prompt.Contains('no common ancestor')) 'A merge without an ancestor did not compare two versions.'
     Assert-Dlss5True ($result.Discard.Text.Contains('Discarded the merge; nothing was written.') -and (Test-PluriBotByteEquality -Left $result.DiscardBytes -Right $bytes)) "Discard wrote something: $($result.Discard.Text)"
     Assert-Dlss5True ($result.Release.Text.Contains('Took the release''s mission') -and $result.After.PublishedSha256 -ceq $script:CandidateIdentity.Sha256 -and -not $result.After.State.MissionEdited) "A merge equal to the release did not end as Take: $($result.Release.Text)"
+    # The dev candidate's engine half keeps its prime; the mission half loses the edited copy's prime.
+    $releasePair = [string]$script:CandidateVersion + "'-" + [string]$script:CandidateIdentity.MissionVersion
+    Assert-Dlss5Equal (Get-PluriBotDisplayedPair (Get-PluriBotBootstrapIdentity -Bytes $bytes)) ($releasePair + "'") 'The edited copy was not shown with a primed mission.'
+    Assert-Dlss5Equal (Get-PluriBotDisplayedPair $result.After) $releasePair 'A merge equal to the release was not shown unprimed.'
     Assert-Dlss5True ($result.Folders.Count -eq 0) 'A merge folder was left behind.'
 }
 

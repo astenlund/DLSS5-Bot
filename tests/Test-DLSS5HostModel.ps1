@@ -72,7 +72,10 @@ Invoke-Dlss5Case 'host-model failure pause recognizes an internal launch that ar
 }
 
 Invoke-Dlss5Case 'host-model precedence preserves model text and process handoff' {
-    $names = @('PLURI_BOT_AGENT_HOST', 'DLSS5_AGENT', 'PLURI_BOT_CODEX_MODEL', 'PLURI_BOT_CLAUDE_MODEL', 'PLURI_BOT_CODEX_EFFORT', 'PLURI_BOT_CLAUDE_EFFORT')
+    $names = @(
+        'PLURI_BOT_AGENT_HOST', 'PLURI_BOT_CODEX_MODEL', 'PLURI_BOT_CODEX_EFFORT', 'PLURI_BOT_CLAUDE_MODEL', 'PLURI_BOT_CLAUDE_EFFORT',
+        'DLSS5_AGENT', 'DLSS5_AGENT_HOST', 'DLSS5_CODEX_MODEL', 'DLSS5_CODEX_EFFORT', 'DLSS5_CLAUDE_MODEL', 'DLSS5_CLAUDE_EFFORT'
+    )
     $saved = @{}
     foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
     function Resolve-PluriBotAgentCommand {
@@ -106,6 +109,26 @@ Invoke-Dlss5Case 'host-model precedence preserves model text and process handoff
         $env:PLURI_BOT_CLAUDE_MODEL = 'environment-claude'
         Assert-Dlss5Equal (Select-PluriBotAgent).Model 'environment-claude' 'Host-only launch discarded its environment model.'
         Assert-Dlss5Throws { Set-PluriBotLaunchOverrides (Resolve-PluriBotLaunchArguments @('--host', 'missing')) } ([ArgumentException]) 'Unavailable host was accepted.'
+        # A legacy parent's environment leaves the host unset and both hosts on their defaults.
+        $env:PLURI_BOT_AGENT_HOST = $null
+        $env:PLURI_BOT_CODEX_MODEL = $null
+        $env:PLURI_BOT_CODEX_EFFORT = $null
+        $env:PLURI_BOT_CLAUDE_MODEL = $null
+        $env:PLURI_BOT_CLAUDE_EFFORT = $null
+        $env:DLSS5_AGENT_HOST = 'codex'
+        $env:DLSS5_CODEX_MODEL = 'legacy-codex-model'
+        $env:DLSS5_CODEX_EFFORT = 'low'
+        $env:DLSS5_CLAUDE_MODEL = 'legacy-claude-model'
+        $env:DLSS5_CLAUDE_EFFORT = 'low'
+        Invoke-Dlss5WithLocalAppData -Path (Join-Path $script:ScratchRoot 'host-model-legacy-handoff\localappdata') -Action {
+            $launch = Resolve-PluriBotLaunchConfiguration
+            Assert-Dlss5Equal $launch.Agent $null 'The legacy host variable selected an agent.'
+            foreach ($kind in @('codex', 'claude')) {
+                $configuration = Get-PluriBotModelConfiguration -Kind $kind -Machine $launch.Machine
+                Assert-Dlss5Equal $configuration.Model '' "The legacy model variable was read for $kind."
+                Assert-Dlss5Equal $configuration.Effort 'medium' "The legacy effort variable was read for $kind."
+            }
+        }
     }
     finally {
         foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }

@@ -155,28 +155,11 @@ function Set-Dlss5PackageLinesVersion {
     }
 }
 
-# The candidate with the given build mark, or with none for $null.
-function New-Dlss5MarkedBytes {
-    param([AllowNull()]$Mark)
+# The package with its build mark removed, as a release build has none, or replaced by the given mark.
+function ConvertTo-Dlss5UnmarkedBytes {
+    param([Parameter(Mandatory=$true)][byte[]]$Bytes, [AllowNull()][string]$Mark = $null)
 
-    $lines = Get-Dlss5PackageLines $script:CandidateBytes
-    $prefix = 'rem PLURI_BOT_' + 'BUILD='
-    $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($prefix, [StringComparison]::Ordinal) })
-    if ($present -ge 0) { $lines.RemoveAt($present) }
-    if ($null -ne $Mark) {
-        $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
-        $lines.Insert($declaration + 1, $prefix + $Mark)
-    }
-
-    return ConvertTo-Dlss5PackageBytes $lines
-}
-
-# A local build of the package with a changed engine, in published form: its STATE emptied, the given mark set (the local mark unless
-# stated, none for $null), and a comment line added to the payload, which changes the engine hash and nothing the engine runs.
-function New-Dlss5LocalEngineBytes {
-    param([Parameter(Mandatory=$true)][byte[]]$Bytes, [AllowNull()][string]$Mark = 'local', [string]$Change = 'a local engine change')
-
-    $lines = Get-Dlss5PackageLines (Set-PluriBotPackageSections -Bytes $Bytes -Bodies ([ordered]@{ STATE = [string[]]@() }))
+    $lines = Get-Dlss5PackageLines $Bytes
     $prefix = 'rem PLURI_BOT_' + 'BUILD='
     $present = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($prefix, [StringComparison]::Ordinal) })
     if ($present -ge 0) { $lines.RemoveAt($present) }
@@ -184,6 +167,36 @@ function New-Dlss5LocalEngineBytes {
         $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith('rem PLURI_BOT_' + 'ENGINE_VERSION=', [StringComparison]::Ordinal) })
         $lines.Insert($declaration + 1, $prefix + $Mark)
     }
+
+    return ConvertTo-Dlss5PackageBytes $lines
+}
+
+function New-Dlss5ProjectVariantBytes {
+    param([Parameter(Mandatory=$true)][hashtable]$Fields, [byte[]]$Bytes = $script:CandidateBytes)
+
+    # The package, the candidate by default, with fields of its PROJECT.json set, or removed where the value is null, unmarked, as a
+    # release would carry it.
+    $source = Get-PluriBotBootstrapIdentity -Bytes $Bytes
+    $project = $script:PackageUtf8.GetString($source.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
+    foreach ($name in $Fields.Keys) { if ($null -eq $Fields[$name]) { $project.Remove($name) } else { $project[$name] = $Fields[$name] } }
+    $bytes = New-Dlss5PackageVariant -Bytes $Bytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) })
+
+    return ConvertTo-Dlss5UnmarkedBytes $bytes
+}
+
+# The candidate with the given build mark, or with none for $null.
+function New-Dlss5MarkedBytes {
+    param([AllowNull()]$Mark)
+
+    return ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes $Mark
+}
+
+# A local build of the package with a changed engine, in published form: its STATE emptied, the given mark set (the local mark unless
+# stated, none for $null), and a comment line added to the payload, which changes the engine hash and nothing the engine runs.
+function New-Dlss5LocalEngineBytes {
+    param([Parameter(Mandatory=$true)][byte[]]$Bytes, [AllowNull()][string]$Mark = 'local', [string]$Change = 'a local engine change')
+
+    $lines = Get-Dlss5PackageLines (ConvertTo-Dlss5UnmarkedBytes (Set-PluriBotPackageSections -Bytes $Bytes -Bodies ([ordered]@{ STATE = [string[]]@() })) $Mark)
     $lines.Insert($lines.IndexOf('### === POWERSHELL_PAYLOAD_' + 'END ==='), '# ' + $Change)
 
     return ConvertTo-Dlss5PackageBytes $lines
@@ -588,6 +601,61 @@ Invoke-Dlss5Case 'package update sources must be clean published dlss5 packages'
     Assert-Dlss5True (Test-PluriBotPublishable $armed $trust) 'An armed unedited copy could not fill the slot through its published form.'
     $edited = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -MissionEdited $true))
     Assert-Dlss5True (-not (Test-PluriBotPublishable $edited $trust)) 'A copy marked mission_edited could fill the slot.'
+    # A locally assembled, unmarked and unedited package this machine records no release for neither fills the slot nor is promoted into it.
+    $draft = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = ([int]$script:CandidateIdentity.MissionVersion + 1) })
+    Assert-Dlss5True ((Test-PluriBotCleanPublishedPackage $draft) -and -not (Test-PluriBotPublishable $draft $trust) -and -not (Test-PluriBotPublishable $draft (New-Dlss5TrustFixture).Trust)) 'An unrecorded draft could fill the slot.'
+}
+
+Invoke-Dlss5Case 'package a mission-only release updates an unedited copy whole-file and keeps an edited mission on the same engine' {
+    $release = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes)
+    $missionOnly = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = ([int]$release.MissionVersion + 1) })
+    $from = Get-PluriBotPairKey $release
+    $to = Get-PluriBotPairKey $missionOnly
+    $trust = (New-Dlss5TrustFixture -Whole @{ $from = $release.Sha256; $to = $missionOnly.Sha256 }).Trust
+    $box = {
+        param($Identity)
+        $saved = $script:PluriBotConsole
+        try {
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
+            Write-PluriBotChangesBox -Identity $Identity -Path 'C:\Games\X\DLSS5-Bot.cmd'
+
+            return $script:PluriBotConsole.Output -join "`n"
+        }
+        finally { $script:PluriBotConsole = $saved }
+    }
+    # An unedited copy takes the release whole-file, and only the mission's notes apply.
+    $whole = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $release -Chosen $missionOnly -Trust $trust)
+    Assert-Dlss5True ($whole.MissionSha256 -ceq $missionOnly.MissionSha256 -and $whole.EngineSha256 -ceq $release.EngineSha256 -and -not $whole.State.MissionEdited -and -not $whole.State.Update.KeptMission -and $whole.State.Update.FromPair -ceq $from) 'An unedited copy did not take the mission-only release whole-file.'
+    $text = & $box $whole
+    Assert-Dlss5True ($text.Contains('Updated from v' + $from + ' to v' + $to + '.') -and -not $text.Contains('Release notes for engine version')) "The box of a whole-file mission-only update is wrong: $text"
+    # Absorb marks the copy as edited even when its published form stays the same, so the next release still replaces it whole-file.
+    $identical = New-Dlss5IsolatedLaunchFixture -Name 'package-absorb-identical' -NoReleaseRecord
+    [IO.File]::WriteAllBytes($identical.Updater, $release.Bytes)
+    Add-Dlss5StoreReleaseRecord -MachineDirectory $identical.MachineDirectory -PackagePath $identical.Updater
+    $status = Get-Dlss5LaunchStatus $identical
+    $accept = Invoke-Dlss5IsolatedLaunch -Fixture $identical -Arguments @('--internal-accept', $status.expect)
+    Assert-Dlss5Equal $accept.ExitCode 0 "The release's first-use box could not be accepted: $($accept.StandardOutput) $($accept.StandardError)"
+    $folder = Join-Path $identical.Root 'edits'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $name = 'INSTRUCTIONS.cleanup-boundary.md'
+    [IO.File]::WriteAllBytes((Join-Path $folder $name), $release.MissionFiles[$name])
+    $absorb = Invoke-Dlss5IsolatedLaunch -Fixture $identical -Arguments @('--internal-absorb', $status.expect, $folder)
+    Assert-Dlss5Equal $absorb.ExitCode 0 "Absorb of the copy's own mission bytes failed: $($absorb.StandardOutput) $($absorb.StandardError)"
+    $absorbed = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($identical.Updater)) -Strict
+    Assert-Dlss5Equal $absorbed.PublishedSha256 $release.Sha256 'A byte-identical absorb changed the published form.'
+    Assert-Dlss5True ($absorbed.State.MissionEdited -and $absorbed.State.ReplacedMissionHash -ceq $release.MissionSha256 -and $absorbed.State.OwnRelease -ceq $from) 'A byte-identical absorb did not record the edit against the verified release.'
+    Assert-Dlss5Equal (Get-PluriBotDisplayedPair $absorbed) ($from + "'") 'A byte-identical absorb was not shown with a primed mission.'
+    $null = Write-Dlss5StageFixture -MachineDirectory $identical.MachineDirectory -Bytes $missionOnly.Bytes
+    $status = Get-Dlss5LaunchStatus $identical
+    $taken = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($identical.Updater)) -Strict
+    Assert-Dlss5True ($status.update_pending -and $taken.PublishedSha256 -ceq $missionOnly.Sha256 -and -not $taken.State.MissionEdited -and -not $taken.State.Update.KeptMission) 'The next launch did not take the mission-only release whole-file after a byte-identical absorb.'
+    # An edited copy keeps its mission on the unchanged engine, is offered the release's mission, and is shown no notes.
+    $editedFiles = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
+    $edited = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes) -Files $editedFiles -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash $release.MissionSha256 -OwnRelease $from))
+    $kept = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $edited -Chosen $missionOnly -Trust $trust)
+    Assert-Dlss5True ($kept.MissionSha256 -ceq $edited.MissionSha256 -and $kept.EngineSha256 -ceq $release.EngineSha256 -and $kept.State.MissionEdited -and $kept.State.Update.KeptMission -and $kept.State.Update.OfferedMissionHash -ceq $missionOnly.MissionSha256 -and (Get-PluriBotStateOwnRelease $kept.State) -ceq $to) 'An edited copy did not keep its mission over a mission-only release with the release''s mission offered.'
+    $text = & $box $kept
+    Assert-Dlss5True ($text.Contains('Applied release v' + $to + ' without changing the engine. Your mission was kept. Before the update: v' + $from + "'. Current copy: v" + $from + "'.") -and -not $text.Contains('Release notes for')) "The box of a kept-mission update on an unchanged engine is wrong: $text"
 }
 
 Invoke-Dlss5Case 'package update record reports against the acknowledged state' {
@@ -794,24 +862,73 @@ Invoke-Dlss5Case 'package update plan keeps edits recoverable' {
 
 Invoke-Dlss5Case 'package what''s-changed box shows its record and the release notes of each half that changed' {
     $saved = $script:PluriBotConsole
+    $savedNotes = $script:PluriBotReleaseNotes
+    $game = Join-Path $script:ScratchRoot 'package-box-notes'
+    New-Item -ItemType Directory -Force $game | Out-Null
+    $path = Join-Path $game 'DLSS5-Bot.cmd'
+    $localPackage = New-Dlss5LocalEngineBytes -Bytes $script:CandidateBytes
+    [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $path), $localPackage)
+    # Known notes for each half, so the case does not depend on the notes a release declares.
+    $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
+    $project['release_notes'] = @('A mission note for the box.')
+    $notedMission = [ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) }
     try {
-        # The update left a local engine, so the engine changed at the same version, and the previous published mission differs.
-        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) }
-        $identity = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update $update)) -Strict
+        $script:PluriBotReleaseNotes = [string[]]@('An engine note for the box.')
+        # The update left a local engine, as its record of the engine backup says, and the previous published mission differs.
+        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64); EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
+        $identity = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $notedMission -State (New-Dlss5StateLines -Update $update)) -Strict
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity $identity -Path 'C:\Games\X\DLSS5-Bot.cmd'
+        Write-PluriBotChangesBox -Identity $identity -Path $path
         $text = $script:PluriBotConsole.Output -join "`n"
-        Assert-Dlss5True $text.Contains('Updated from v' + $update.FromPair + ' to v' + (Get-PluriBotDisplayedPair $identity) + '.') "The box did not name both pairs: $text"
+        Assert-Dlss5True $text.Contains('Updated from v' + $update.FromPair + ' to v' + [string]$script:CandidateVersion + "'-" + [string]$identity.MissionVersion + '.') "The box did not name both pairs: $text"
+        Assert-Dlss5True $text.Contains('The local package this update replaced is kept as ' + (Get-PluriBotEngineBackupPath $path) + '.') "The box did not name the engine backup that holds the local package: $text"
         Assert-Dlss5True $text.Contains('THE MISSION CHANGED') 'A changed mission was not called out.'
-        Assert-Dlss5True $text.Contains('C:\Games\X\DLSS5-Bot.cmd.bkp') 'The replaced edit''s backup was not named.'
-        Assert-Dlss5True ($script:PluriBotReleaseNotes.Count -gt 0 -and $identity.Project.ReleaseNotes.Count -gt 0) 'The package embeds no engine or mission release notes.'
-        foreach ($note in @($script:PluriBotReleaseNotes) + @($identity.Project.ReleaseNotes)) { Assert-Dlss5True $text.Contains($note) "A release note was not shown: $note" }
+        Assert-Dlss5True $text.Contains($path + '.bkp') 'The replaced edit''s backup was not named.'
+        Assert-Dlss5True ($text.Contains('Release notes for engine version ' + $script:PluriBotEngineVersion + ':') -and $text.Contains('    - An engine note for the box.')) "The engine's notes were not shown: $text"
+        Assert-Dlss5True ($text.Contains('Release notes for the dlss5 mission, mission version ' + $identity.MissionVersion + ':') -and $text.Contains('    - A mission note for the box.')) "The mission's notes were not shown: $text"
+        # An engine backup that no longer holds the local package is not named.
+        [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $path), $script:CandidateBytes)
+        $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
+        Write-PluriBotChangesBox -Identity $identity -Path $path
+        $text = $script:PluriBotConsole.Output -join "`n"
+        Assert-Dlss5True (-not $text.Contains('The local package this update replaced')) "The box named an engine backup that no longer holds the local package: $text"
         # The box suppresses both sets of notes when the previous engine is unmarked and the engine version and mission hash match.
         $same = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + '-1'); FromMissionHash = $identity.MissionSha256; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Update $same)) -Strict) -Path 'C:\Games\X\DLSS5-Bot.cmd'
+        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $notedMission -State (New-Dlss5StateLines -Update $same)) -Strict) -Path $path
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-Dlss5True ($text.Contains('The mission did not change.') -and -not $text.Contains('Release notes for')) "Notes of an unchanged half were shown: $text"
+    }
+    finally { $script:PluriBotConsole = $saved; $script:PluriBotReleaseNotes = $savedNotes }
+}
+
+Invoke-Dlss5Case 'package the displayed pair primes a marked engine and an edited mission, and shows ? for a mission without a version' {
+    $engine = [string]$script:CandidateVersion
+    $mission = [string]$script:CandidateIdentity.MissionVersion
+    $edited = New-Dlss5StateLines -MissionEdited $true
+    $plain = ConvertTo-Dlss5UnmarkedBytes (New-Dlss5PlainPackageBytes)
+    $rows = @(
+        , @('a release', (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes), ($engine + '-' + $mission))
+        , @('a dev build', $script:CandidateBytes, ($engine + "'-" + $mission))
+        , @('a local build', (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes 'local'), ($engine + "'-" + $mission))
+        , @('an edited release', (New-Dlss5PackageVariant -Bytes (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes) -State $edited), ($engine + '-' + $mission + "'"))
+        , @('an edited dev build', (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State $edited), ($engine + "'-" + $mission + "'"))
+        , @('a mission without a version', $plain, ($engine + '-?'))
+        , @('an edited mission without a version on a local build', (New-Dlss5PackageVariant -Bytes (ConvertTo-Dlss5UnmarkedBytes $plain 'local') -State $edited), ($engine + "'-?'"))
+    )
+    foreach ($row in $rows) {
+        if ($row -isnot [array] -or $row.Count -ne 3) { throw 'A display row is not a triple.' }
+        Assert-Dlss5Equal (Get-PluriBotDisplayedPair (Get-PluriBotBootstrapIdentity -Bytes $row[1])) $row[2] "$($row[0]) was not shown as v$($row[2])."
+    }
+    # The menu header shows the pair.
+    $game = Join-Path $script:ScratchRoot 'package-display-header'
+    New-Item -ItemType Directory -Force $game | Out-Null
+    $saved = $script:PluriBotConsole
+    try {
+        $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
+        Write-PluriBotHeader -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State $edited)) -Path (Join-Path $game 'DLSS5-Bot.cmd')
+        $text = $script:PluriBotConsole.Output -join "`n"
+        Assert-Dlss5True $text.Contains(' package v' + $engine + "'-" + $mission + "', mission dlss5") "The header did not show the pair: $text"
     }
     finally { $script:PluriBotConsole = $saved }
 }
@@ -823,11 +940,19 @@ Invoke-Dlss5Case 'package re-execution handoff is one-use and strict' {
         $tokens = Read-PluriBotReexecHandoff -Tokens @() -Child $true
         Assert-Dlss5Equal ($tokens -join '|') '--internal-status|a b & c' 'Carried arguments changed.'
         Assert-Dlss5Equal ([string]$env:PLURI_BOT_REEXEC_ARGS) '' 'The handoff was not cleared on read.'
-        $env:PLURI_BOT_REEXEC_PROMPT = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('v49 task'))
-        Assert-Dlss5Equal ((Read-PluriBotReexecHandoff -Tokens @() -Child $true) -join '|') 'v49 task' 'A v49 task handoff was not accepted.'
+        $env:PLURI_BOT_REEXEC_PROMPT = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('a task'))
+        Assert-Dlss5Equal ((Read-PluriBotReexecHandoff -Tokens @() -Child $true) -join '|') 'a task' 'A task handoff was not accepted.'
         $env:PLURI_BOT_REEXEC_PROMPT = ''
         $tokens = Read-PluriBotReexecHandoff -Tokens @() -Child $true
-        Assert-Dlss5Equal $tokens.Count 0 'An empty v49 task handoff did not read as no arguments.'
+        Assert-Dlss5Equal $tokens.Count 0 'An empty task handoff did not read as no arguments.'
+        # A legacy parent's handoff names are no longer read, so outside the re-execution guard they are neither refused nor carried.
+        $env:DLSS5_REEXEC_ARGS = ConvertTo-PluriBotReexecArguments @('legacy')
+        $env:DLSS5_REEXEC_PROMPT = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('legacy task'))
+        try {
+            $tokens = Read-PluriBotReexecHandoff -Tokens @() -Child $false
+            Assert-Dlss5Equal $tokens.Count 0 'A legacy parent''s handoff was read.'
+        }
+        finally { $env:DLSS5_REEXEC_ARGS = $null; $env:DLSS5_REEXEC_PROMPT = $null }
         $env:PLURI_BOT_REEXEC_ARGS = ConvertTo-PluriBotReexecArguments @('x')
         $env:PLURI_BOT_REEXEC_PROMPT = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('task'))
         Assert-Dlss5Throws { Read-PluriBotReexecHandoff -Tokens @() -Child $true } ([ArgumentException]) 'Both handoffs together were accepted.'
@@ -995,8 +1120,13 @@ Invoke-Dlss5Case 'package a blocked stage says why before its recovery commands'
     Invoke-Dlss5WithLocalAppData -Path (Join-Path $script:ScratchRoot 'package-stage-reason\localappdata') -Action {
         $updates = Get-PluriBotStorePath 'updates'
         New-Item -ItemType Directory -Force $updates | Out-Null
-        [IO.File]::WriteAllText((Join-Path $updates 'DLSS5-Bot.staged.cmd'), "staged`r`n")
-        $stage = Read-PluriBotStageState ([pscustomobject]@{ Entries = @{} })
+        $staged = Join-Path $updates 'DLSS5-Bot.staged.cmd'
+        # A published DLSS package this machine records no release for is no more proven than a file that is not a package.
+        [IO.File]::WriteAllBytes($staged, (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes))
+        $unrecorded = Read-PluriBotStageState (Read-PluriBotTrustState).Trust
+        Assert-Dlss5True ($unrecorded.Kind -ceq 'blocked' -and $unrecorded.Reason -ceq 'The stage has a staged file but no metadata.') "An unrecorded release staged without metadata did not read as blocked: $($unrecorded.Kind) $($unrecorded.Reason)"
+        [IO.File]::WriteAllText($staged, "staged`r`n")
+        $stage = Read-PluriBotStageState (Read-PluriBotTrustState).Trust
         Assert-Dlss5Equal $stage.Kind 'blocked' 'A staged file without metadata did not read as blocked.'
         foreach ($reason in @($stage.Reason, $null)) {
             $writer = [IO.StringWriter]::new()
@@ -1375,14 +1505,20 @@ function Invoke-Dlss5PackageInteraction {
 Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only update, and Take keeps the edit as the .bkp' {
     $edit = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
     $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
-    # The update left a local engine, so the engine changed at the same engine version.
-    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $null }
+    # The update left a local engine, so the engine changed at the same engine version, and its record names the engine backup.
+    $game = Join-Path $script:ScratchRoot 'package-box-engine-only'
+    New-Item -ItemType Directory -Force $game | Out-Null
+    $path = Join-Path $game 'DLSS5-Bot.cmd'
+    $localPackage = New-Dlss5LocalEngineBytes -Bytes $script:CandidateBytes
+    [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $path), $localPackage)
+    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $null; EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
     $saved = $script:PluriBotConsole
     try {
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
-        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64) -Update $quiet))) -Path 'C:\Games\X\DLSS5-Bot.cmd'
+        Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64) -Update $quiet))) -Path $path
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-Dlss5True ($text.Contains('Updated the engine from v' + $quiet.FromPair + ' to ') -and $text.Contains('Your edited mission was kept.') -and $text.Contains('The release did not change the mission your edit replaced.') -and -not $text.Contains('THE MISSION CHANGED')) "The box did not describe an engine-only update without an offer: $text"
+        Assert-Dlss5True $text.Contains('The local package this update replaced is kept as ' + (Get-PluriBotEngineBackupPath $path) + '.') "The box did not name the engine backup that holds the local package: $text"
     }
     finally { $script:PluriBotConsole = $saved }
     $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -Update $offered)
@@ -1502,22 +1638,33 @@ Invoke-Dlss5Case 'package first-use admission records the engine and the history
         'edited-own-release' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease $pair)); Mission = 'dlss5'; History = $true }
         'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PlainPackageBytes); Mission = 'hello-world'; History = $true }
     }
-    foreach ($kind in $cases.Keys) {
-        $case = $cases[$kind]
-        $trust = Invoke-Dlss5PackageInteraction -Name ('package-record-' + $kind) -Bytes $case.Bytes -Action {
-            param($PackagePath)
-            $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
-            $lock = Enter-PluriBotBootstrapLock
-            try { $admission = Invoke-PluriBotEngineAdmission -Identity $identity -State (Read-PluriBotSharedBootstrapState) }
-            finally { Exit-PluriBotBootstrapLock $lock }
-            Assert-Dlss5Equal $admission 'first-use' "The $kind copy was not trusted on first use."
+    # A store holding neither record admits on first use; one a stopped write left with only the engine record, or only the history entry,
+    # gets the missing record from the admission that finds it owed.
+    foreach ($seed in @('empty', 'engine-only', 'history-only')) {
+        foreach ($kind in $cases.Keys) {
+            $case = $cases[$kind]
+            $result = Invoke-Dlss5PackageInteraction -Name ('package-record-' + $kind + '-' + $seed) -Bytes $case.Bytes -Action {
+                param($PackagePath)
+                if ($seed -ceq 'engine-only') { Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 } -History @{} }
+                if ($seed -ceq 'history-only') { Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -History @{ ($case.Mission) = @([int]$script:CandidateVersion) } }
+                $before = (Read-PluriBotTrustState).Trust
+                $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
+                $lock = Enter-PluriBotBootstrapLock
+                try { $admission = Invoke-PluriBotEngineAdmission -Identity $identity -State (Read-PluriBotSharedBootstrapState) }
+                finally { Exit-PluriBotBootstrapLock $lock }
 
-            return (Read-PluriBotTrustState).Trust
+                return [pscustomobject]@{ Before = $before; Admission = $admission; Trust = (Read-PluriBotTrustState).Trust }
+            }
+            $label = "the $kind copy over a store with $seed records"
+            $heldBefore = $result.Before.MissionEngines.ContainsKey($case.Mission) -and $result.Before.MissionEngines[$case.Mission].Contains([int]$script:CandidateVersion)
+            Assert-Dlss5True (($result.Before.EngineEntries.ContainsKey([int]$script:CandidateVersion) -eq ($seed -ceq 'engine-only')) -and ($heldBefore -eq ($seed -ceq 'history-only'))) "The store for $label did not hold what the case seeded."
+            Assert-Dlss5Equal ($result.Admission -ceq 'first-use') ($seed -cne 'engine-only') "The admission of $label was $($result.Admission)."
+            $trust = $result.Trust
+            Assert-Dlss5Equal $trust.EngineEntries[$script:CandidateVersion] $script:CandidateIdentity.EngineSha256 "The engine entry is missing after $label."
+            Assert-Dlss5Equal $trust.Releases.Count 0 "The admission of $label recorded a release."
+            $held = $trust.MissionEngines.ContainsKey($case.Mission) -and $trust.MissionEngines[$case.Mission].Contains([int]$script:CandidateVersion)
+            Assert-Dlss5Equal $held ($case.History -or $seed -ceq 'history-only') "The admission of $label got its mission history wrong."
         }
-        Assert-Dlss5Equal $trust.EngineEntries[$script:CandidateVersion] $script:CandidateIdentity.EngineSha256 "The $kind copy did not record its engine entry."
-        Assert-Dlss5Equal $trust.Releases.Count 0 "First use of the $kind copy recorded a release."
-        $held = $trust.MissionEngines.ContainsKey($case.Mission) -and $trust.MissionEngines[$case.Mission].Contains([int]$script:CandidateVersion)
-        Assert-Dlss5Equal $held $case.History "The $kind copy's admission got its mission history wrong."
     }
 }
 
@@ -1536,6 +1683,12 @@ Invoke-Dlss5Case 'package a marked build writes trust only in a store with the t
             try { Write-PluriBotEngineTrust $identity } catch [IO.InvalidDataException] { $message = $_.Exception.Message }
             Assert-Dlss5True $message.Contains('writes trust only in an isolated test store') "A marked build wrote trust in a store without the marker: $message"
             Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.EngineEntries.Count 0 'The refused trust write wrote a record.'
+            # A marked build records no release either, not even for unmarked release bytes it fetched.
+            $message = ''
+            $release = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes)
+            try { Write-PluriBotReleaseTrust $release } catch [IO.InvalidDataException] { $message = $_.Exception.Message }
+            Assert-Dlss5True $message.Contains('writes trust only in an isolated test store') "A marked build recorded a release in a store without the marker: $message"
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.Releases.Count 0 'The refused release write wrote a record.'
             # The same bytes without the mark, as a release carries them, write their trust anywhere.
             $released = $identity.PSObject.Copy()
             $released.Mark = $null
