@@ -7,7 +7,8 @@ $ErrorActionPreference = 'Stop'
 # the expected mode, and answers here. Answers and the exact arguments are recorded in the release folder. A failed cell stops the release
 # for the user's decision.
 . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $Candidate))) -SelfPath $Candidate
-$scratch = Join-Path $PSScriptRoot '..\.tmp\probe-scratch'
+# Each run uses a scratch folder of its own, so two concurrent runs cannot share one.
+$scratch = Join-Path $PSScriptRoot ('..\.tmp\probe-scratch-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $scratch
 $task = 'This is a launch probe. Reply with the single word OK and do nothing else.'
 $cells = @(

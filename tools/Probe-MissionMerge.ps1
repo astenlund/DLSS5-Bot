@@ -1,4 +1,4 @@
-param([string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [string[]]$Hosts = @('claude', 'codex'), [string]$RecordDirectory = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records\probes'))
+param([string]$Candidate = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [string]$Hosts = 'claude,codex', [string]$RecordDirectory = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records\probes'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -29,8 +29,10 @@ function Join-ProbeText([byte[]]$Bytes, [string]$Line) {
 }
 
 $records = [Collections.Generic.List[object]]::new()
-$scratchRoot = Join-Path $PSScriptRoot '..\.tmp\probe-merge-scratch'
-foreach ($hostName in $Hosts) {
+# Each run uses a scratch folder of its own, so two concurrent runs cannot share one. The hosts come as one comma-separated string, since
+# pwsh -File binds a list as one string.
+$scratchRoot = Join-Path $PSScriptRoot ('..\.tmp\probe-merge-scratch-' + [Guid]::NewGuid().ToString('N'))
+foreach ($hostName in @($Hosts.Split(',', [StringSplitOptions]::RemoveEmptyEntries -bor [StringSplitOptions]::TrimEntries))) {
     $commands = @(Get-Command $hostName -CommandType Application -ErrorAction SilentlyContinue)
     if ($commands.Count -lt 1) { $records.Add([ordered]@{ host = $hostName; result = 'host not installed' }); continue }
     $root = Join-Path $scratchRoot $hostName

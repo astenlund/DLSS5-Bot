@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Stop'
 $commands = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue)
 if ($commands.Count -lt 1) { throw 'Claude Code is not installed, so the account probe cannot run.' }
 $direct = $commands[0].Source
-$scratch = Join-Path $PSScriptRoot '..\.tmp\probe-scratch'
+# Each run uses a scratch folder of its own, so two concurrent runs cannot share one.
+$scratch = Join-Path $PSScriptRoot ('..\.tmp\probe-scratch-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $scratch
 $shim = Join-Path $scratch 'claude.cmd'
 [IO.File]::WriteAllText($shim, "@echo off`r`n`"$direct`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())

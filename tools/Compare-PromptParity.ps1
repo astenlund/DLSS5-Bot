@@ -6,15 +6,19 @@ $ErrorActionPreference = 'Stop'
 # and requires them to match after normalizing exactly the per-release identity (bootstrap_version, the bootstrap_engine_sha256 and
 # mission_sha256 lines, and the per-launch prompt id in the section folder name) and the before/after pairs in prompt-changes.json.
 # The instruction files are compared the same way.
-$work = Join-Path $PSScriptRoot '..\.tmp\parity'
+# Each run renders into a folder of its own, so two concurrent runs cannot read each other's renders.
+$work = Join-Path $PSScriptRoot ('..\.tmp\parity-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $work
 $renders = @{}
-foreach ($side in @(@('baseline', $Baseline), @('candidate', $Candidate))) {
-    $output = Join-Path $work ($side[0] + '.json')
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Render-MissionPrompts.ps1') -Package $side[1] -OutputPath $output
-    if ($LASTEXITCODE -ne 0) { throw "Rendering failed for $($side[1])." }
-    $renders[$side[0]] = Get-Content -Raw -LiteralPath $output | ConvertFrom-Json -AsHashtable
+try {
+    foreach ($side in @(@('baseline', $Baseline), @('candidate', $Candidate))) {
+        $output = Join-Path $work ($side[0] + '.json')
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Render-MissionPrompts.ps1') -Package $side[1] -OutputPath $output
+        if ($LASTEXITCODE -ne 0) { throw "Rendering failed for $($side[1])." }
+        $renders[$side[0]] = Get-Content -Raw -LiteralPath $output | ConvertFrom-Json -AsHashtable
+    }
 }
+finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 $newline = [string][char]13 + [char]10
 $pairs = if (Test-Path -LiteralPath $PairsFile) { @((Get-Content -Raw -LiteralPath $PairsFile | ConvertFrom-Json).pairs) } else { @() }
 $appliedPairs = @{}
