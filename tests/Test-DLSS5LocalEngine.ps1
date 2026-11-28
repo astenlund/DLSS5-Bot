@@ -132,10 +132,16 @@ Invoke-Dlss5Case 'local engine adoption keeps the mission and writes only the lo
         [string]::Join('|', $pieces)
     }
     $before = & $otherRecords (Invoke-Dlss5WithLocalAppData -Path $fixture.LocalAppData -Action { (Read-PluriBotTrustState).Trust })
+    # A worker that stopped between the stage's command and its record left a command the release record proves, which adoption resumes.
+    $staged = Join-Path $fixture.Store 'updates\DLSS5-Bot.staged.cmd'
+    New-Item -ItemType Directory -Force (Split-Path -Parent $staged) | Out-Null
+    [IO.File]::WriteAllBytes($staged, $script:CandidateBytes)
     $run = Invoke-Dlss5LocalAdoption -Store $fixture -CandidateBytes $localBytes
     Assert-Dlss5True ($run.Result -eq 0 -and $run.Out.Contains('adopted the local engine')) "The local engine was not adopted: $($run.Result) $($run.Out) $($run.Err)"
+    Assert-Dlss5True (-not (Test-Path -LiteralPath $staged)) 'Adoption did not resume the interrupted stage write by discarding its proven command.'
     $adopted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Copy)) -Strict
     Assert-Dlss5True ($adopted.EngineSha256 -ceq $local.EngineSha256 -and $adopted.Mark -ceq 'local') 'The game copy does not run the adopted local engine.'
+    Assert-Dlss5Equal (Get-PluriBotDisplayedPair $adopted) ($script:CandidatePair.Replace('-', "'-")) 'The adopted copy was not shown with a primed engine at its release''s pair.'
     Assert-Dlss5Equal $adopted.MissionSha256 $script:CandidateIdentity.MissionSha256 'Adoption replaced the game copy''s mission.'
     Assert-Dlss5Equal $adopted.State.OwnRelease $script:CandidatePair 'The first local adoption did not record the copy''s own release.'
     Assert-Dlss5Equal $adopted.State.ReleaseMissionHash $script:CandidateIdentity.MissionSha256 'The first local adoption did not record the release''s published mission.'
@@ -150,12 +156,26 @@ Invoke-Dlss5Case 'local engine adoption keeps the mission and writes only the lo
     # On a machine without its record the local engine is refused, never trusted on first use.
     $refusal = Get-PluriBotEngineAdmission -Identity $adopted -Trust (New-Dlss5TrustFixture).Trust
     Assert-Dlss5True ($refusal.Action -ceq 'refuse' -and $refusal.Reason -ceq $script:PluriBotLocalEngineUnadoptedMessage) "A local engine without its record was not refused as unadopted: $($refusal.Action) $($refusal.Reason)"
-    # A second local adoption at the same release keeps the published mission the first one recorded, which the local engine now fails to show.
+    # A damaged staged command without metadata blocks staging. Adoption can still proceed and keeps the file.
+    $unproven = [Text.Encoding]::ASCII.GetBytes('not a release' + [char]13 + [char]10)
+    [IO.File]::WriteAllBytes($staged, $unproven)
+    $stage = Invoke-Dlss5WithLocalAppData -Path $fixture.LocalAppData -Action { Read-PluriBotStageState (Read-PluriBotTrustState).Trust }
+    Assert-Dlss5True ($stage.Kind -ceq 'blocked' -and $stage.Reason -ceq 'The stage has a staged file but no metadata.') "The damaged staged command did not block for the expected reason: $($stage.Reason)"
+    # The second adoption also keeps the published mission the first adoption recorded.
     $second = New-Dlss5LocalEngineBytes $script:CandidateBytes -Change 'a second local engine change'
     $run = Invoke-Dlss5LocalAdoption -Store $fixture -CandidateBytes $second
-    Assert-Dlss5Equal $run.Result 0 "The second local engine was not adopted: $($run.Out) $($run.Err)"
+    Assert-Dlss5Equal $run.Result 0 "The second local engine was not adopted beside the blocked stage: $($run.Out) $($run.Err)"
+    Assert-Dlss5True ((Test-Path -LiteralPath $staged -PathType Leaf) -and (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($staged)) -Right $unproven)) 'Adoption removed or changed the unproven staged command.'
     $readopted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Copy)) -Strict
     Assert-Dlss5True ($readopted.EngineSha256 -ceq (Get-PluriBotBootstrapIdentity -Bytes $second).EngineSha256 -and $readopted.State.ReleaseMissionHash -ceq $script:CandidateIdentity.MissionSha256 -and $readopted.State.OwnRelease -ceq $script:CandidatePair) 'A second adoption at the same release lost the recorded published mission or own release.'
+    # A candidate built with another mission gives the copy only its engine; the unedited copy keeps its own mission.
+    $other = New-Dlss5LocalEngineStore -Name 'local-adopt-other-mission' -CopyBytes $script:CandidateBytes
+    $otherMission = New-Dlss5LocalEngineBytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](66) }))
+    Assert-Dlss5True ((Get-PluriBotBootstrapIdentity -Bytes $otherMission).MissionSha256 -cne $script:CandidateIdentity.MissionSha256) 'The candidate does not carry another mission.'
+    $run = Invoke-Dlss5LocalAdoption -Store $other -CandidateBytes $otherMission
+    Assert-Dlss5Equal $run.Result 0 "The local engine carrying another mission was not adopted: $($run.Out) $($run.Err)"
+    $kept = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($other.Copy)) -Strict
+    Assert-Dlss5True ($kept.EngineSha256 -ceq (Get-PluriBotBootstrapIdentity -Bytes $otherMission).EngineSha256 -and $kept.MissionSha256 -ceq $script:CandidateIdentity.MissionSha256 -and -not $kept.State.MissionEdited) 'Adoption of a candidate carrying another mission replaced the unedited copy''s mission.'
 }
 
 Invoke-Dlss5Case 'local engine adoption records a published mission only from the copy''s own release, and adopts a moved copy Git sees modified' {
@@ -356,6 +376,211 @@ Invoke-Dlss5Case 'a newer release over a local engine is kept unasked, then kept
     $taken = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Copy))
     Assert-Dlss5True ($run.Result.Reexecute -and $taken.EngineSha256 -ceq $release.EngineSha256 -and $taken.MissionSha256 -ceq $release.MissionSha256 -and $null -eq $taken.Mark) "Take did not apply the release: $($run.Out) $($run.Err)"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Copy + '.engine.bkp')) -Right $copyBytes) 'Take did not keep the local package as its engine backup.'
+}
+
+Invoke-Dlss5Case 'a local engine copy is offered a release newer than the one it kept, and nothing at its own release after a first edit' {
+    # Keep skipped the next mission release; a later one is offered all the same.
+    $nextPair = [string]$script:CandidateVersion + '-' + [string]$script:NextMissionVersion
+    $higher = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = $script:HigherMissionVersion })
+    $higherPair = Get-PluriBotPairKey $higher
+    $take = New-Dlss5LocalTakeFixture -Name 'local-keep-newer' -KeptRelease $nextPair -ExtraWhole @{ $higherPair = $higher.Sha256 }
+    [IO.File]::WriteAllBytes((Join-Path $take.Store.Store 'DLSS5-Bot.cmd'), $higher.Bytes)
+    $run = Invoke-Dlss5LocalStartup -Store $take.Store -EngineSha256 $take.Local.EngineSha256 -Keys @('Enter') -Ask $true
+    Assert-Dlss5True $run.Asked.Contains("Release v$higherPair is available.") "A release newer than the kept one was not offered: $($run.Asked) $($run.Out)"
+    # A first edit after the local adoption keeps the own release the adoption recorded, so with that release still the latest, a relaunch
+    # offers nothing and leaves the copy as it was.
+    $localBytes = New-Dlss5LocalEngineBytes $script:CandidateBytes
+    $local = Get-PluriBotBootstrapIdentity -Bytes $localBytes
+    $edited = New-Dlss5PackageVariant -Bytes $localBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash $script:CandidateIdentity.MissionSha256 -OwnRelease $script:CandidatePair -ReleaseMissionHash $script:CandidateIdentity.MissionSha256)
+    $store = New-Dlss5LocalEngineStore -Name 'local-edit-same-release' -CopyBytes $edited -Local @{ $local.EngineSha256 = $script:CandidateVersion }
+    [IO.File]::WriteAllBytes((Join-Path $store.Store 'DLSS5-Bot.cmd'), $script:CandidateBytes)
+    $run = Invoke-Dlss5LocalStartup -Store $store -EngineSha256 $local.EngineSha256 -Ask $true
+    Assert-Dlss5True (-not $run.Result.Reexecute -and -not $run.Asked.Contains('is available')) "A copy at its own release was offered something after its first edit: $($run.Asked) $($run.Out)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($store.Copy)) -Right $edited) 'The relaunch changed the edited copy.'
+}
+
+Invoke-Dlss5Case 'a local adoption after a mission-only update keeps the applied release as its own on relaunch' {
+    # The old release is the candidate unmarked, as a release carries it, so a mission-only release keeps its engine.
+    $oldBytes = ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes
+    $old = Get-PluriBotBootstrapIdentity -Bytes $oldBytes -Strict
+    $oldPair = Get-PluriBotPairKey $old
+    $next = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = $script:NextMissionVersion }) -Strict
+    $nextPair = Get-PluriBotPairKey $next
+    $edit = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
+    $state = New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash $old.MissionSha256 -OwnRelease $oldPair
+    $edited = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $oldBytes -Files $edit -State $state) -Strict
+    $store = New-Dlss5LocalEngineStore -Name 'local-adopt-after-mission-update' -CopyBytes $edited.Bytes -Whole @{ $oldPair = $old.Sha256; $nextPair = $next.Sha256 } -EngineRecord @{ $script:CandidateVersion = $old.EngineSha256 }
+    # Another game has advanced the shared copy to the mission-only release.
+    [IO.File]::WriteAllBytes((Join-Path $store.Store 'DLSS5-Bot.cmd'), $next.Bytes)
+
+    $savedIdentity = Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    try {
+        $run = Invoke-Dlss5LocalStartup -Store $store -EngineSha256 $old.EngineSha256
+        $updated = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($store.Copy)) -Strict
+        Assert-Dlss5True (-not $run.Result.Reexecute -and $updated.State.Update.KeptMission -and $updated.MissionSha256 -ceq $edited.MissionSha256 -and $updated.State.OwnRelease -ceq $nextPair -and (Get-PluriBotPairKey $updated) -ceq $oldPair) "Startup did not apply the mission-only release while keeping the edit: $($run.Out) $($run.Err)"
+
+        $localBytes = New-Dlss5LocalEngineBytes $updated.Bytes
+        $local = Get-PluriBotBootstrapIdentity -Bytes $localBytes -Strict
+        $adoption = Invoke-Dlss5LocalAdoption -Store $store -CandidateBytes $localBytes
+        Assert-Dlss5Equal $adoption.Result 0 "The local engine was not adopted: $($adoption.Out) $($adoption.Err)"
+        $adopted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($store.Copy)) -Strict
+        Assert-Dlss5True ($adopted.Mark -ceq 'local' -and $adopted.EngineSha256 -ceq $local.EngineSha256 -and $adopted.State.OwnRelease -ceq $nextPair -and (Get-PluriBotPairKey $adopted) -ceq $oldPair -and $null -eq $adopted.State.KeptRelease) 'Adoption did not leave a local copy that owns the newer release and still embeds the old pair.'
+
+        $run = Invoke-Dlss5LocalStartup -Store $store -EngineSha256 $adopted.EngineSha256 -Keys @('Enter') -Ask $true
+        Assert-Dlss5True (-not $run.Result.Reexecute -and -not $run.Asked.Contains("Release v$nextPair is available.")) "Startup offered the release the local copy already owns: $($run.Asked) $($run.Out)"
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($store.Copy)) -Right $adopted.Bytes) 'Relaunch changed the adopted copy while its own release was still latest.'
+    }
+    finally { $script:PluriBotExecutingIdentity = $savedIdentity }
+}
+
+Invoke-Dlss5Case 'Take over a local engine replaces a mission adopted from an armed copy, and keeps an edited one with the release''s mission offered' {
+    $next = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = $script:NextMissionVersion }) -Strict
+    $nextPair = Get-PluriBotPairKey $next
+    $whole = @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256; $nextPair = $next.Sha256 }
+    $localBytes = New-Dlss5LocalEngineBytes $script:CandidateBytes
+    $local = Get-PluriBotBootstrapIdentity -Bytes $localBytes
+    # An armed copy's untouched mission, adopted onto a local engine, is replaced by the release Take applies.
+    $armed = New-Dlss5LocalEngineStore -Name 'local-take-armed' -CopyBytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Armed $true)) -Whole $whole
+    $adoption = Invoke-Dlss5LocalAdoption -Store $armed -CandidateBytes $localBytes
+    Assert-Dlss5Equal $adoption.Result 0 "The local engine was not adopted into the armed copy: $($adoption.Out) $($adoption.Err)"
+    $adoptedBytes = [IO.File]::ReadAllBytes($armed.Copy)
+    [IO.File]::WriteAllBytes((Join-Path $armed.Store 'DLSS5-Bot.cmd'), $next.Bytes)
+    $run = Invoke-Dlss5LocalStartup -Store $armed -EngineSha256 $local.EngineSha256 -Keys @('y', 'Enter') -Ask $true
+    $taken = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($armed.Copy))
+    Assert-Dlss5True ($run.Result.Reexecute -and $taken.MissionSha256 -ceq $next.MissionSha256 -and $taken.EngineSha256 -ceq $next.EngineSha256 -and -not $taken.State.MissionEdited) "Take did not replace the mission adopted from an armed copy: $($run.Out) $($run.Err)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($armed.Copy + '.engine.bkp')) -Right $adoptedBytes) 'Take did not keep the local package as its engine backup.'
+    # An edited mission is kept, and the release's mission is offered, since it differs from the one the edit replaced.
+    $editedBytes = New-Dlss5PackageVariant -Bytes $localBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash $script:CandidateIdentity.MissionSha256 -OwnRelease $script:CandidatePair -ReleaseMissionHash $script:CandidateIdentity.MissionSha256)
+    $edited = New-Dlss5LocalEngineStore -Name 'local-take-edited' -CopyBytes $editedBytes -Whole $whole -Local @{ $local.EngineSha256 = $script:CandidateVersion }
+    [IO.File]::WriteAllBytes((Join-Path $edited.Store 'DLSS5-Bot.cmd'), $next.Bytes)
+    $run = Invoke-Dlss5LocalStartup -Store $edited -EngineSha256 $local.EngineSha256 -Keys @('y', 'Enter') -Ask $true
+    $kept = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($edited.Copy))
+    $editedIdentity = Get-PluriBotBootstrapIdentity -Bytes $editedBytes
+    Assert-Dlss5True ($run.Result.Reexecute -and $kept.EngineSha256 -ceq $next.EngineSha256 -and $kept.MissionSha256 -ceq $editedIdentity.MissionSha256 -and $kept.State.Update.KeptMission -and $kept.State.Update.OfferedMissionHash -ceq $next.MissionSha256) "Take over an edited mission did not keep it with the release's mission offered: $($run.Out) $($run.Err)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($edited.Copy + '.engine.bkp')) -Right $editedBytes) 'Take over an edited mission did not keep the local package as its engine backup.'
+    # Taking the offered mission afterwards keeps the engine backup holding the local package.
+    $offeredBytes = [IO.File]::ReadAllBytes($edited.Copy)
+    $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
+    try {
+        $take = Invoke-Dlss5CapturedConsole {
+            Invoke-Dlss5WithLocalAppData -Path $edited.LocalAppData -Action {
+                $script:PluriBotExecutingEngineSha256 = $next.EngineSha256
+                $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes $offeredBytes -Strict
+                $script:PluriBotStartup = [pscustomobject]@{ Diagnosis = $null }
+                try { Invoke-PluriBotTakeReleaseMission -Path $edited.Copy -ExpectMission $script:PluriBotExecutingIdentity.MissionSha256 -Offered $next.MissionSha256; return '' }
+                catch [InvalidOperationException] { return $_.Exception.Message }
+            }
+        }
+    }
+    finally { $script:PluriBotExecutingIdentity = $saved.Identity; $script:PluriBotStartup = $saved.Startup; $script:PluriBotExecutingEngineSha256 = $saved.Engine }
+    Assert-Dlss5Equal $take.Result '' "Take of the offered mission was refused: $($take.Out) $($take.Err)"
+    Assert-Dlss5Equal (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($edited.Copy))).MissionSha256 $next.MissionSha256 'Take of the offered mission did not write the release''s mission.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($edited.Copy + '.engine.bkp')) -Right $editedBytes) 'The engine backup no longer holds the local package after the final mission choice.'
+    # An engine-only successor that carries the mission the edit replaced offers nothing.
+    $lines = Get-Dlss5PackageLines $script:CandidateBytes
+    Set-Dlss5PackageLinesVersion $lines $script:LaterVersion
+    $engineOnly = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5UnmarkedBytes (ConvertTo-Dlss5PackageBytes $lines)) -Strict
+    $trust = (New-Dlss5TrustFixture -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256; (Get-PluriBotPairKey $engineOnly) = $engineOnly.Sha256 } -Local @{ $local.EngineSha256 = $script:CandidateVersion }).Trust
+    $quiet = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $editedIdentity -Chosen $engineOnly -Trust $trust)
+    Assert-Dlss5True ($quiet.State.Update.KeptMission -and $null -eq $quiet.State.Update.OfferedMissionHash -and $quiet.MissionSha256 -ceq $editedIdentity.MissionSha256) 'An engine-only successor carrying the mission the edit replaced offered it.'
+}
+
+Invoke-Dlss5Case 'a local package moved to an empty store is refused there, and the genuine release is then admitted' {
+    $localBytes = New-Dlss5LocalEngineBytes $script:CandidateBytes
+    $local = Get-PluriBotBootstrapIdentity -Bytes $localBytes
+    $moved = New-Dlss5PackageVariant -Bytes $localBytes -State (New-Dlss5StateLines -OwnRelease $script:CandidatePair -ReleaseMissionHash $script:CandidateIdentity.MissionSha256)
+    $store = New-Dlss5LocalEngineStore -Name 'local-moved-empty' -CopyBytes $moved -Whole @{} -NoEngineRecord
+    $run = Invoke-Dlss5LocalStartup -Store $store -EngineSha256 $local.EngineSha256 -Refused
+    Assert-Dlss5Equal $run.Refusal $script:PluriBotLocalEngineUnadoptedMessage 'A local package in an empty store was not refused as unadopted.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($store.Copy)) -Right $moved) 'The refusal changed the moved copy.'
+    # The user replaces the copy with the genuine release, which this store admits on first use with its own engine record.
+    [IO.File]::WriteAllBytes($store.Copy, $script:CandidateBytes)
+    $run = Invoke-Dlss5LocalStartup -Store $store -EngineSha256 $script:CandidateIdentity.EngineSha256 -Keys @('y', 'Enter') -Ask $true
+    $trust = Invoke-Dlss5WithLocalAppData -Path $store.LocalAppData -Action { (Read-PluriBotTrustState).Trust }
+    Assert-Dlss5True ($trust.EngineEntries[[int]$script:CandidateVersion] -ceq $script:CandidateIdentity.EngineSha256 -and $trust.LocalEngines.Count -eq 0) "The genuine release did not establish its engine record: $($run.Out) $($run.Err) $($run.Asked)"
+}
+
+Invoke-Dlss5Case 'a local engine copy''s own worker stages a successor while the shared copy is still at the old release' {
+    $old = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes) -Strict
+    $oldPair = Get-PluriBotPairKey $old
+    $successor = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = $script:NextMissionVersion }) -Strict
+    $successorPair = Get-PluriBotPairKey $successor
+    $whole = @{ $oldPair = $old.Sha256 }
+    $store = New-Dlss5LocalEngineStore -Name 'local-worker-successor' -CopyBytes $old.Bytes -Whole $whole
+    $slot = Join-Path $store.Store 'DLSS5-Bot.cmd'
+    [IO.File]::WriteAllBytes($slot, $old.Bytes)
+    $adoption = Invoke-Dlss5LocalAdoption -Store $store -CandidateBytes (New-Dlss5LocalEngineBytes $old.Bytes)
+    Assert-Dlss5Equal $adoption.Result 0 "The local engine was not adopted: $($adoption.Out) $($adoption.Err)"
+    $copyBytes = [IO.File]::ReadAllBytes($store.Copy)
+    $local = Get-PluriBotBootstrapIdentity -Bytes $copyBytes -Strict
+    $saved = @{
+        Self = $script:PluriBotSelfPath
+        FileName = $script:PluriBotSelfFileName
+        Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        Startup = $script:PluriBotStartup
+        Agent = $script:PluriBotSelectedAgent
+        Channel = $script:PluriBotChannel
+        Worker = (Get-Variable -Name PluriBotWorker -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    }
+    try {
+        $script:PluriBotSelfPath = $store.Copy
+        $script:PluriBotSelfFileName = 'DLSS5-Bot.cmd'
+        $script:PluriBotExecutingIdentity = $local
+        $script:PluriBotExecutingEngineSha256 = $local.EngineSha256
+        $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = 'claude' }
+        $script:PluriBotChannel = $null
+        Invoke-Dlss5WithLocalAppData -Path $store.LocalAppData -Action {
+            $script:PluriBotStartup = Invoke-PluriBotStartupReconciliation -Path $store.Copy -Executing $local
+            $script:PluriBotExecutingIdentity = $script:PluriBotStartup.Executing
+            Assert-Dlss5Equal (Get-PluriBotRunningMark) 'local' 'Startup did not leave the worker running as the local engine.'
+            $before = (Read-PluriBotTrustState).Trust
+            Assert-Dlss5True (-not $before.Releases.ContainsKey($successorPair)) 'The store already records the successor.'
+            Assert-Dlss5Equal (Read-PluriBotStageState $before).Kind 'absent' 'The store already has a stage.'
+
+            $responses = Join-Path $store.Root 'responses'
+            Write-Dlss5RecordedRelease -Folder $responses -Package $successor.Bytes
+            Invoke-Dlss5WithRecordedResponses -RecordedResponsesFolder $responses -Action {
+                & {
+                    # Let notification setup create the channel. Run the worker here and replace the toast.
+                    function Invoke-PluriBotWindowsToast { param($Message) return $true }
+                    function Start-PluriBotUpdateWorker {
+                        param($Channel, $BootstrapPath)
+                        Assert-Dlss5Equal $BootstrapPath $store.Copy 'Setup dispatched the worker for another copy.'
+                        Assert-Dlss5Equal (Invoke-PluriBotBackgroundFetch -LaunchId $Channel.LaunchId -CompletionToken $Channel.CompletionToken) 0 'The worker did not complete its channel.'
+
+                        return [pscustomobject]@{ State = 'started'; Process = $null }
+                    }
+                    try {
+                        $notification = Prepare-PluriBotAgentNotification -BootstrapPath $store.Copy
+                        Assert-Dlss5True ($null -ne $script:PluriBotChannel) "The local copy did not create a channel: $notification"
+                        $status = Read-PluriBotChannelStatus $script:PluriBotChannel
+                        Assert-Dlss5True ($status['state'] -ceq 'staged' -and $status['current_release'] -ceq $oldPair -and $status['staged_release'] -ceq $successorPair) "The local copy did not stage the successor with both pairs: $($status | ConvertTo-Json -Compress)"
+                    }
+                    finally {
+                        if ($null -ne $script:PluriBotChannel) { Complete-PluriBotLaunchChannel -Channel $script:PluriBotChannel }
+                    }
+                }
+            }
+
+            $trust = (Read-PluriBotTrustState).Trust
+            Assert-Dlss5Equal $trust.Releases[$successorPair] $successor.Sha256 'The worker did not record the successor it discovered.'
+            $stage = Read-PluriBotStageState $trust
+            Assert-Dlss5True ($stage.Kind -ceq 'trusted' -and $stage.Identity.Sha256 -ceq $successor.Sha256) "The successor was not staged: $($stage.Kind)"
+        }
+    }
+    finally {
+        $script:PluriBotSelfPath = $saved.Self
+        $script:PluriBotSelfFileName = $saved.FileName
+        $script:PluriBotExecutingIdentity = $saved.Identity
+        $script:PluriBotExecutingEngineSha256 = $saved.Engine
+        $script:PluriBotStartup = $saved.Startup
+        $script:PluriBotSelectedAgent = $saved.Agent
+        $script:PluriBotChannel = $saved.Channel
+        $script:PluriBotWorker = $saved.Worker
+    }
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right $old.Bytes) 'Startup and the worker changed the shared copy.'
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($store.Copy)) -Right $copyBytes) 'Startup and the worker changed the local copy.'
 }
 
 Invoke-Dlss5Case 'Take or Keep is asked once when the launch first removes leftover stage metadata' {

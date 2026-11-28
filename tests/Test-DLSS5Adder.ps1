@@ -1695,6 +1695,10 @@ public static class Dlss5AbandonedMutexFixture
         $refused = Get-PluriBotEngineAdmission -Identity (& $identity 3 'hello-world' ('3' * 64)) -Trust $trust
         Assert-Dlss5True ($refused.Action -ceq 'refuse' -and $refused.Reason -ceq $script:PluriBotOlderEngineMessage) "An engine another mission recorded lifted the refusal: $($refused.Action) $($refused.Reason)"
         Assert-Dlss5Equal (Test-PluriBotEngineTrusted (& $identity 3 'hello-world' ('3' * 64)) $trust) $false 'Engine trust ignored the mission history.'
+        # The same holds the other way: an engine below the DLSS maximum that only a hello-world package recorded is refused for DLSS.
+        $reverse = Get-PluriBotTrustMap -Notes ([ordered]@{ 'engine_trust.3' = ('3' * 64); 'engine_trust.5' = ('5' * 64); 'mission_engines.dlss5' = '5'; 'mission_engines.hello-world' = '3' })
+        $refused = Get-PluriBotEngineAdmission -Identity (& $identity 3 'dlss5' ('3' * 64)) -Trust $reverse
+        Assert-Dlss5True ($refused.Action -ceq 'refuse' -and $refused.Reason -ceq $script:PluriBotOlderEngineMessage) "An engine only a hello-world package recorded lifted the DLSS refusal: $($refused.Action) $($refused.Reason)"
         Assert-Dlss5Equal (Test-PluriBotEngineTrusted (& $identity 3 'dlss5' ('3' * 64)) $trust) $true 'An engine its own mission recorded was not trusted.'
         Assert-Dlss5Throws { Get-PluriBotEngineAdmission -Identity (& $identity 3 'dlss5' ('9' * 64)) -Trust $trust } ([IO.InvalidDataException]) 'A different engine at a recorded version was admitted.'
         # At startup the collision guard flags only a different engine, so a copy its history refuses reaches admission's older-engine remedy.
@@ -2892,6 +2896,9 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $cleanupText = [regex]::Replace($sectionText['cleanup-boundary'], '\s+', ' ')
         Assert-Dlss5True $cleanupText.Contains('The generated agent prompt, the situational instruction files written for the same launch into its `prompts\pluri-bot-agent-sections-<id>\` folder, and that folder', [StringComparison]::Ordinal) 'The cleanup file does not own the situational instruction files.'
         Assert-Dlss5True $cleanupText.Contains('the folder is removed only once every file in it was removed. The bootstrap removes them itself, and the agent never deletes or edits them.', [StringComparison]::Ordinal) 'The cleanup file does not state how the instruction folder is removed.'
+        # The cleanup boundary agrees with the stage record v1 writes and with the authority that resumes an interrupted stage write.
+        Assert-Dlss5True $cleanupText.Contains('the strict `stage.json` fields, which name the release''s pair, tag, repository, file name and SHA-256, and this machine''s release record for that pair match the `.cmd`', [StringComparison]::Ordinal) 'The cleanup file does not describe the stage record v1 writes.'
+        Assert-Dlss5True $cleanupText.Contains('An interrupted stage write''s leftover staged `.cmd`, which the bootstrap itself removes under the bootstrap lock, at startup, fetch or adoption, only when its bytes match this machine''s release record for the pair they embed. A leftover it cannot prove that way is kept, the stage stays blocked', [StringComparison]::Ordinal) 'The cleanup file does not limit the interrupted stage write''s cleanup to a command this machine proves.'
         $bootstrapText = [regex]::Replace($sectionText['bootstrap-changes'], '\s+', ' ')
         foreach ($rule in @(
             'Preserve the files named by game_notes_path, machine_notes_path, and project_knowledge_path in the state block',
@@ -3383,6 +3390,56 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5Equal $process.ExitCode 0 "Tracked sidecar updater exited nonzero: $($process.StandardError)"
         $statusAfterRun = @(Invoke-Dlss5Git -Repository $fixture.Game status --porcelain -- 'DLSS5-Bot.md')
         Assert-Dlss5Equal (($statusAfterRun -join '').Trim()) 'M DLSS5-Bot.md' 'Tracked sidecar was not left for user-controlled Git handling.'
+    }
+
+    Invoke-Dlss5Case 'isolated clean Git game folder runs a session after a local adoption and after a Take that kept the engine backup' {
+        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-git-local-engine' -StubBody @('copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul')
+        $promptCapture = Join-Path $fixture.StubRoot 'prompt.txt'
+        [void](Invoke-Dlss5Git -Repository $fixture.Game init)
+        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.name 'DLSS5 Tests')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'a.stenlund@gmail.com')
+        $fixtureIdentity = Get-GameIdentity -Dir $fixture.Game
+        $fixtureNotes = New-Dlss5GameNotesFixture
+        $fixtureNotes['game_fingerprint'] = $fixtureIdentity.Fingerprint
+        $fixtureNotes['game_name'] = $fixtureIdentity.FolderName
+        Add-Dlss5TargetDisplayFixture -Notes $fixtureNotes -Key 'primary' -Role 'primary'
+        Write-PluriBotNotesFileAtomically -Path $fixture.GameNotesPath -Notes $fixtureNotes -BeginMarker $script:GameBeginMarker -EndMarker $script:GameEndMarker -KnownOrder $GameNotesOrder
+        $releaseBytes = [IO.File]::ReadAllBytes($fixture.Updater)
+        $release = Get-PluriBotBootstrapIdentity -Bytes $releaseBytes
+        $pair = Get-PluriBotPairKey $release
+        [void](Invoke-Dlss5Git -Repository $fixture.Game add -- 'DLSS5-Bot.cmd' 'DLSS5-Bot.md' 'bin/game.exe')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game commit -m 'test: track the copy before local adoption')
+
+        # Adoption and Arm leave the tracked updater modified until the user commits it.
+        $state = New-Dlss5StateLines -Armed $true -OwnRelease $pair -ReleaseMissionHash $release.MissionSha256
+        $localPackage = New-Dlss5PackageVariant -Bytes (New-Dlss5LocalEngineBytes $releaseBytes) -State $state
+        [IO.File]::WriteAllBytes($fixture.Updater, $localPackage)
+        $local = Get-PluriBotBootstrapIdentity -Bytes $localPackage -Strict
+        Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Local @{ $local.EngineSha256 = $release.Version }
+        $dirty = @(Invoke-Dlss5Git -Repository $fixture.Game status --porcelain)
+        Assert-Dlss5Equal ($dirty -join '|') ' M DLSS5-Bot.cmd' 'The adopted updater was not the only unstaged modification.'
+
+        # The preflight admits this modification only by engine trust: the local-engine record of the changed engine and the mission's engine
+        # history. It reads both from the trust records, never from the test-store marker.
+        $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Environment @{ DLSS5_TEST_PROMPT_CAPTURE_PATH = $promptCapture }
+        Assert-Dlss5Equal $process.ExitCode 0 "A session after local adoption did not start with the updater modified: $($process.StandardError) $($process.StandardOutput)"
+        $flatPrompt = [regex]::Replace([IO.File]::ReadAllText($promptCapture, [Text.UTF8Encoding]::new($false, $true)), '\s+', ' ')
+        Assert-Dlss5True $flatPrompt.Contains('the local-engine record its adoption wrote on this machine', [StringComparison]::Ordinal) 'The prompt''s Git rules do not recognize the adopted engine record.'
+        Assert-Dlss5True $flatPrompt.Contains('its engine backup (the updater''s name followed by .engine.bkp, which Take over a local engine writes) to be untracked', [StringComparison]::Ordinal) 'The prompt''s Git rules do not let the engine backup stay untracked.'
+        # The copy as a Take over that local engine leaves it: the release committed, and the local package kept untracked as the engine backup.
+        Remove-Item -LiteralPath $promptCapture
+        [IO.File]::WriteAllBytes($fixture.Updater, $releaseBytes)
+        $null = Set-Dlss5FixtureArmed $fixture
+        [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $fixture.Updater), $localPackage)
+        # The first session's notes write is committed with the release, so only the engine backup is left untracked.
+        [void](Invoke-Dlss5Git -Repository $fixture.Game add -- 'DLSS5-Bot.cmd' 'DLSS5-Bot.md')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game commit -m 'test: track the release Take applied')
+        $dirty = @(Invoke-Dlss5Git -Repository $fixture.Game status --porcelain)
+        Assert-Dlss5Equal (($dirty -join '|').Trim()) '?? DLSS5-Bot.cmd.engine.bkp' 'The game folder holds more than the untracked engine backup.'
+        $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Environment @{ DLSS5_TEST_PROMPT_CAPTURE_PATH = $promptCapture }
+        Assert-Dlss5Equal $process.ExitCode 0 "A session after a Take did not start beside the untracked engine backup: $($process.StandardError) $($process.StandardOutput)"
+        Assert-Dlss5True (Test-Path -LiteralPath $promptCapture -PathType Leaf) 'The session after a Take did not reach the agent.'
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Get-PluriBotEngineBackupPath $fixture.Updater))) -Right $localPackage) 'The session changed the engine backup.'
     }
 
     Invoke-Dlss5Case 'isolated legacy notes filename stops with rename guidance' {
