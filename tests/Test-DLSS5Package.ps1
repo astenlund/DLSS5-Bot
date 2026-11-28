@@ -1880,6 +1880,37 @@ Invoke-Dlss5Case 'package build refuses a release candidate its engine source do
     Assert-Dlss5True ($outside.ExitCode -ne 0 -and -not $outside.Text.Contains('the tree is dirty') -and $outside.Text.Contains('Join-Engine.ps1')) "A change outside engine/ and tools/ counted as dirty, or the build failed elsewhere: $($outside.Text)"
 }
 
+Invoke-Dlss5Case 'package build from a tree is the dev kind, a clean candidate the unmarked release kind, each recording its sources' {
+    # A throwaway Pluri-Bot tree whose join script writes the candidate's engine form, so the build runs the real assembly of this repository's
+    # mission. The output folder's name holds a space and %PATH%, which cmd would expand if a path reached its command line as text.
+    $tree = Join-Path $script:ScratchRoot 'package-build-kind-tree'
+    $null = New-Item -ItemType Directory -Force (Join-Path $tree 'engine'), (Join-Path $tree 'tools')
+    [IO.File]::WriteAllBytes((Join-Path $tree 'engine\engine.cmd'), (ConvertTo-PluriBotEngineFormBytes $script:CandidateBytes))
+    [IO.File]::WriteAllText((Join-Path $tree 'tools\Join-Engine.ps1'), "param([string]`$Output)`r`n[IO.File]::WriteAllBytes(`$Output, [IO.File]::ReadAllBytes((Join-Path `$PSScriptRoot '..\engine\engine.cmd')))`r`n")
+    $git = { param([string[]]$Arguments) $text = (& git -C $tree -c user.name=suite -c user.email=suite@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text.Trim() }
+    $null = & $git @('init', '--quiet')
+    $null = & $git @('add', '-A')
+    $null = & $git @('commit', '--quiet', '-m', 'engine')
+    $treeCommit = & $git @('rev-parse', 'HEAD')
+    $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $repositoryCommit = (& git -C $repository rev-parse HEAD | Out-String).Trim()
+    $repositoryClean = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- mission-dlss5 engine tools).Count -eq 0
+    $output = Join-Path $script:ScratchRoot 'package build %PATH% output'
+    foreach ($kind in @('dev', 'release')) {
+        $arguments = @('-PluriBotTree', $tree) + $(if ($kind -ceq 'release') { @('-ReleaseCandidate', $treeCommit) } else { @() })
+        $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Build-Package.ps1') -OutputDirectory $output @arguments 2>&1 | Out-String)
+        Assert-Dlss5Equal $LASTEXITCODE 0 "The $kind build failed: $text"
+        $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes((Join-Path $output 'DLSS5-Bot.cmd'))) -Strict
+        Assert-Dlss5Equal $identity.Mark $(if ($kind -ceq 'release') { $null } else { 'dev' }) "The $kind build carries the wrong build mark."
+        Assert-Dlss5True ($identity.EngineSha256 -ceq $script:CandidateIdentity.EngineSha256 -and $identity.Sha256 -ceq $identity.PublishedSha256) "The $kind build is not a published package of the tree's engine."
+        $record = Get-Content -LiteralPath (Join-Path $output 'build-record.json') -Raw | ConvertFrom-Json
+        Assert-Dlss5True ($record.package_kind -ceq $kind -and $record.package_sha256 -ceq $identity.Sha256 -and $record.commit -ceq $repositoryCommit -and $record.source_clean -eq $repositoryClean) "The $kind build record does not name its kind, package and this repository's sources: $($record | ConvertTo-Json -Compress)"
+        $expectedCandidate = if ($kind -ceq 'release') { $treeCommit } else { $null }
+        Assert-Dlss5True ($record.engine_source.kind -ceq 'tree' -and $record.engine_source.commit -ceq $treeCommit -and $record.engine_source.clean -eq $true -and $record.engine_source.release_candidate -ceq $expectedCandidate) "The $kind build record does not name the tree: $($record.engine_source | ConvertTo-Json -Compress)"
+        Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $output 'DLSS5-Bot.cmd.sha256'))) ($identity.Sha256 + "  DLSS5-Bot.cmd`n") "The $kind build's checksum file does not name its package."
+    }
+}
+
 Invoke-Dlss5Case 'package diagnosis startup with unavailable shared paths accepts the engine entry it derives' {
     Invoke-Dlss5PackageInteraction -Name 'package-diagnosis-unavailable' -Bytes $script:CandidateBytes -Action {
         param($PackagePath)

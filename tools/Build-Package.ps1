@@ -65,13 +65,16 @@ $expectedMark = if ($kind -ceq 'release') { $null } else { $kind }
 if ($identity.EngineSha256 -cne $engineSha256) { throw "The package engine $($identity.EngineSha256) differs from the engine file $engineSha256." }
 if ($identity.Sha256 -cne $identity.PublishedSha256 -or $identity.MissionId -cne 'dlss5' -or $identity.Mark -cne $expectedMark) { throw "The package is not a published DLSS package of the $kind kind." }
 if ($source.kind -ceq 'pin' -and $identity.Version -ne [int]$pin.engine_version) { throw "The vendored engine is version $($identity.Version), but its pin names $($pin.engine_version)." }
-# Assembly embeds the mission folder's files, apart from the Explorer metadata it skips, so the record says whether that folder matched
-# this repository's HEAD; such metadata counts as a difference here.
-$missionStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- mission-dlss5)
+# The record names this repository's HEAD and says whether what the build reads matched it: the mission folder, whose files assembly embeds
+# apart from the Explorer metadata it skips (such metadata counts as a difference here), the vendored engine and its pin, and the build
+# scripts, ignored files included, as Pluri-Bot's own build counts its sources.
+$repositoryCommit = (& git -C $repository rev-parse HEAD | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $repositoryCommit -cnotmatch '^[0-9a-f]{40}$') { throw "Git cannot read the HEAD of $repository" }
+$sourceStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- mission-dlss5 engine tools)
 if ($LASTEXITCODE -ne 0) { throw "Git cannot read the status of $repository" }
 $utf8 = [Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllText($package + '.sha256', $identity.Sha256 + '  DLSS5-Bot.cmd' + "`n", $utf8)
-$record = [ordered]@{ engine_version = $identity.Version; engine_sha256 = $engineSha256; mission_version = $identity.MissionVersion; mission_sha256 = $identity.MissionSha256; package_sha256 = $identity.Sha256; package_kind = $kind; mission_clean = ($missionStatus.Count -eq 0); engine_source = $source }
+$record = [ordered]@{ engine_version = $identity.Version; engine_sha256 = $engineSha256; mission_version = $identity.MissionVersion; mission_sha256 = $identity.MissionSha256; package_sha256 = $identity.Sha256; package_kind = $kind; commit = $repositoryCommit; source_clean = ($sourceStatus.Count -eq 0); engine_source = $source }
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'build-record.json'), ($record | ConvertTo-Json) + "`n", $utf8)
 "engine version $($identity.Version) sha256 $engineSha256 from $($source.kind)"
 "package ($kind) sha256 $($identity.Sha256)"
