@@ -1836,6 +1836,7 @@ Invoke-Dlss5Case 'package blocks a legacy stage and a stage that is not a clean 
 }
 
 Invoke-Dlss5Case 'package build refuses a release candidate its engine source does not hold, before writing a package' {
+    # live-input: the build reads this repository's pin, mission and Git state, which the baseline's inputs do not track.
     # A throwaway Pluri-Bot tree with an engine folder; every refusal comes before the engine is joined, so it needs no engine source.
     $tree = Join-Path $script:ScratchRoot 'package-release-candidate-tree'
     $null = New-Item -ItemType Directory -Force (Join-Path $tree 'engine'), (Join-Path $tree 'tools'), (Join-Path $tree 'docs')
@@ -1881,6 +1882,7 @@ Invoke-Dlss5Case 'package build refuses a release candidate its engine source do
 }
 
 Invoke-Dlss5Case 'package build from a tree is the dev kind, a clean candidate the unmarked release kind, each recording its sources' {
+    # live-input: the build reads this repository's mission, tools and Git state, which the baseline's inputs do not track.
     # A throwaway Pluri-Bot tree whose join script writes the candidate's engine form, so the build runs the real assembly of this repository's
     # mission. The output folder's name holds a space and %PATH%, which cmd would expand if a path reached its command line as text.
     $tree = Join-Path $script:ScratchRoot 'package-build-kind-tree'
@@ -1912,6 +1914,7 @@ Invoke-Dlss5Case 'package build from a tree is the dev kind, a clean candidate t
 }
 
 Invoke-Dlss5Case 'package pin update refuses a release whose tag names another engine version, before writing the pin' {
+    # live-input: the pin update reads this repository's mission and vendored engine, which the baseline's inputs do not track.
     # The release's files as a download writes them: the candidate's engine form and the SHA-256 the release publishes for it, under a tag
     # one version above the engine's own.
     $download = Join-Path $script:ScratchRoot 'package-pin-tag'
