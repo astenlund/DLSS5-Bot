@@ -610,3 +610,45 @@ Invoke-Dlss5Case 'releases the update channel names pairs and a legacy channel i
     $notice = Get-PluriBotUpdateNotice $staged
     Assert-Dlss5True $notice.Contains('current release engine version 1 (no verified release), staged release v1-2') "The staged notice for a copy without a verified release does not name its engine version: $notice"
 }
+
+Invoke-Dlss5Case 'releases live check reports the latest release current only for the canonical copy''s own bytes, writing nothing' {
+    # The canonical copy in an isolated store runs the live check as its own process against recorded responses: its own release, another
+    # release and a refused one, then a game copy and an extra argument, which are refused before anything is read.
+    $folder = Join-Path $script:ScratchRoot 'releases-live-check'
+    $localAppData = Join-Path $folder 'localappdata'
+    $responses = Join-Path $folder 'responses'
+    $null = New-Dlss5TestStore $localAppData
+    $store = Join-Path $localAppData 'Pluri-Bot'
+    $canonical = Join-Path $store 'DLSS5-Bot.cmd'
+    [IO.File]::WriteAllBytes($canonical, $script:ReleaseBytes)
+    $game = Join-Path $folder 'game'
+    $null = New-Item -ItemType Directory -Force $game
+    [IO.File]::WriteAllBytes((Join-Path $game 'DLSS5-Bot.cmd'), $script:ReleaseBytes)
+    $environment = @{ LOCALAPPDATA = $localAppData; PLURI_BOT_TEST_RECORDED_RESPONSES = $responses }
+    $run = { param($Path, [string[]]$Arguments) Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments (@('/d', '/c', $Path) + $Arguments) -InputLines @() -WorkingDirectory $folder -Environment $environment }
+    $listing = { @(Get-ChildItem -LiteralPath $store -Recurse -Force -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($store.Length) + ' ' + [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))) }) -join "`n" }
+    $before = & $listing
+    $other = New-Dlss5ProjectVariantBytes @{ mission_version = ($script:ReleaseIdentity.MissionVersion + 1) }
+    $rows = @(
+        , @(@{ Package = $script:ReleaseBytes }, 0, 'current', ('v' + $script:ReleasePair))
+        , @(@{ Package = $other }, 1, 'other-release', ('v' + $script:ReleaseIdentity.Version + '-' + ($script:ReleaseIdentity.MissionVersion + 1)))
+        , @(@{ Package = $script:ReleaseBytes; Draft = $true }, 1, 'refused', $null)
+    )
+    foreach ($row in $rows) {
+        if ($row -isnot [array] -or $row.Count -ne 4) { throw 'A live check row is not a quadruple.' }
+        $arguments = $row[0]
+        Write-Dlss5RecordedRelease -Folder $responses @arguments
+        $result = & $run $canonical @('--internal-live-check')
+        $line = @($result.StandardOutput -split "`r?`n" | Where-Object { $_.StartsWith('{', [StringComparison]::Ordinal) })
+        Assert-Dlss5True ($result.ExitCode -eq $row[1] -and $line.Count -eq 1) "The live check of a $($row[2]) release exited $($result.ExitCode) without one JSON line: $($result.StandardOutput) $($result.StandardError)"
+        $report = $line[0] | ConvertFrom-Json
+        Assert-Dlss5True ($report.outcome -ceq $row[2] -and $report.tag -ceq $row[3] -and $report.copy_sha256 -ceq $script:ReleaseIdentity.Sha256) "The live check did not report the $($row[2]) release: $($line[0])"
+        if ($row[2] -ceq 'refused') { Assert-Dlss5True ($report.category -ceq 'parse' -and $report.reason.Contains('is a draft')) "The live check did not give the refusal's reason: $($line[0])" }
+        else { Assert-Dlss5Equal $report.release_sha256 ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([byte[]]$arguments.Package))) "The live check did not name the release's SHA-256: $($line[0])" }
+    }
+    foreach ($refused in @(@{ Path = (Join-Path $game 'DLSS5-Bot.cmd'); Arguments = @('--internal-live-check') }, @{ Path = $canonical; Arguments = @('--internal-live-check', 'extra') })) {
+        $result = & $run $refused.Path $refused.Arguments
+        Assert-Dlss5True ($result.ExitCode -eq 2 -and $result.StandardError.Contains('with --internal-live-check and no other argument. Nothing was checked.')) "The live check was not refused for $($refused.Path) $($refused.Arguments -join ' '): $($result.StandardError)"
+    }
+    Assert-Dlss5Equal (& $listing) $before 'The live check wrote to the store.'
+}
