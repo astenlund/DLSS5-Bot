@@ -41,6 +41,8 @@ try {
     $null = & (Join-Path $PSScriptRoot 'Invoke-EngineAssembly.ps1') -Engine $engine -Mission (Join-Path $root 'mission-dlss5') -Kind release -Output $probe
     $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($probe)) -Strict
     if ($form.EngineSha256 -cne $actual -or $identity.EngineSha256 -cne $actual) { throw "The release's engine file is not an engine form: a package assembled from it has engine $($identity.EngineSha256)." }
+    # The build checks the vendored engine against the pin's version, but both come from this file, so only the tag can show a mismatch.
+    if ($identity.Version -ne [long]$Tag.Substring(1)) { throw "Release $Tag carries engine version $($identity.Version), not the version its tag names." }
     $newline = [string][char]13 + [char]10
     $pin = '{' + $newline + '  "engine_version": ' + $identity.Version + ',' + $newline + '  "pluri_bot_tag": "' + $Tag + '",' + $newline + '  "pluri_bot_commit": "' + $Commit + '",' + $newline + '  "engine_sha256": "' + $actual + '"' + $newline + '}' + $newline
     [IO.File]::WriteAllBytes((Join-Path $root 'engine\engine.cmd'), [IO.File]::ReadAllBytes($engine))

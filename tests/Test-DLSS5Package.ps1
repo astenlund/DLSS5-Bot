@@ -1911,6 +1911,23 @@ Invoke-Dlss5Case 'package build from a tree is the dev kind, a clean candidate t
     }
 }
 
+Invoke-Dlss5Case 'package pin update refuses a release whose tag names another engine version, before writing the pin' {
+    # The release's files as a download writes them: the candidate's engine form and the SHA-256 the release publishes for it, under a tag
+    # one version above the engine's own.
+    $download = Join-Path $script:ScratchRoot 'package-pin-tag'
+    $null = New-Item -ItemType Directory -Force $download
+    $form = ConvertTo-PluriBotEngineFormBytes $script:CandidateBytes
+    [IO.File]::WriteAllBytes((Join-Path $download 'engine.cmd'), $form)
+    [IO.File]::WriteAllText((Join-Path $download 'engine.cmd.sha256'), [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($form)) + "  engine.cmd`n")
+    $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $before = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
+    $tag = 'v' + ($script:CandidateVersion + 1)
+    $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) 2>&1 | Out-String)
+    Assert-Dlss5True ($LASTEXITCODE -ne 0 -and $text.Contains("Release $tag carries engine version $($script:CandidateVersion), not the version its tag names.")) "The pin update did not refuse the tag for its version: $text"
+    $after = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
+    Assert-Dlss5Equal ($after -join ',') ($before -join ',') 'The refused pin update changed the vendored engine or its pin.'
+}
+
 Invoke-Dlss5Case 'package diagnosis startup with unavailable shared paths accepts the engine entry it derives' {
     Invoke-Dlss5PackageInteraction -Name 'package-diagnosis-unavailable' -Bytes $script:CandidateBytes -Action {
         param($PackagePath)
