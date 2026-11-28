@@ -185,6 +185,25 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
     }
 }
 
+Invoke-Dlss5Case 'publication reads a Pluri-Bot release record that is unreadable, incomplete or complete' {
+    # The contents API response for a record on Pluri-Bot's main branch, as Read-Dlss5EngineReleases receives it; a record is filled in as its
+    # release goes on, so an incomplete one is ordinary.
+    $content = { param($Record) [pscustomobject]@{ content = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes(($Record | ConvertTo-Json -Depth 5))) } }
+    $rows = [ordered]@{
+        'no response' = @($null, $null, $null, $false)
+        'content that is not a record' = @([pscustomobject]@{ content = 'not base64' }, $null, $null, $false)
+        'a record before its readback' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ review = 'pass' } })), ('e' * 64), $null, $false)
+        'a complete record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'pass' }; superseded = $null })), ('e' * 64), 'pass', $false)
+        'a superseded record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'fail' }; superseded = 'failed readback' })), ('e' * 64), 'fail', $true)
+    }
+    foreach ($name in $rows.Keys) {
+        $row = $rows[$name]
+        if ($row.Count -ne 4) { throw "The engine record row $name is not a quadruple." }
+        $release = ConvertFrom-Dlss5EngineRecord -Tag 'v1' -Content $row[0]
+        Assert-Dlss5True ($release.tag -ceq 'v1' -and -not $release.draft -and $release.engine_sha256 -ceq $row[1] -and $release.readback -ceq $row[2] -and $release.superseded -eq $row[3]) "The engine record with $name was read wrongly: $($release | ConvertTo-Json -Compress)"
+    }
+}
+
 Invoke-Dlss5Case 'publication install writes the release''s trust and history before the slot, completes a retry, installs over a failed live check''s release and stops over unexpected bytes' {
     # The install runs as its own process against an isolated store, with a fixture release record and readback record, the way the
     # release procedure runs it after a passing readback.
