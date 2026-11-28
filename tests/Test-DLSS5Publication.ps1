@@ -184,3 +184,101 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
         Assert-Dlss5True ($null -ne $message -and $message.Contains($row[1])) "The release record with $name was not refused for it: $message"
     }
 }
+
+Invoke-Dlss5Case 'publication install writes the release''s trust and history before the slot, completes a retry, installs over a failed live check''s release and stops over unexpected bytes' {
+    # The install runs as its own process against an isolated store, with a fixture release record and readback record, the way the
+    # release procedure runs it after a passing readback.
+    $folder = Join-Path $script:ScratchRoot 'publication-install'
+    $release = Join-Path $folder 'DLSS5-Bot.cmd'
+    $null = New-Item -ItemType Directory -Force $folder
+    [IO.File]::WriteAllBytes($release, $script:ReleaseBytes)
+    $tag = 'v' + $script:ReleasePair
+    # The successor a failed live check of the release leads to: the same engine and the next mission version.
+    $successorBytes = New-Dlss5ProjectVariantBytes @{ mission_version = ($script:ReleaseIdentity.MissionVersion + 1) }
+    $successorIdentity = Get-PluriBotBootstrapIdentity -Bytes $successorBytes -Strict
+    $successorPair = [string]$successorIdentity.Version + '-' + [string]$successorIdentity.MissionVersion
+    $successor = Join-Path $folder 'successor.cmd'
+    [IO.File]::WriteAllBytes($successor, $successorBytes)
+    $previous = $script:PackageUtf8.GetBytes("previous release`r`n")
+    $previousSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($previous))
+    $writeRecord = {
+        param([string]$Name, $Candidate, [hashtable]$Fields = @{})
+        $path = Join-Path $folder ($Name + '.json')
+        [IO.File]::WriteAllText($path, (New-Dlss5ReleaseRecordText -Candidate $Candidate -Fields $Fields), [Text.UTF8Encoding]::new($false))
+        $path
+    }
+    $emptyBefore = & $writeRecord 'record-empty' $script:ReleaseIdentity
+    $predecessor = [ordered]@{ tag = $tag; sha256 = $script:ReleaseIdentity.Sha256 }
+    $overFailed = & $writeRecord 'record-over' $successorIdentity @{
+        canonical_before = $predecessor
+        last_published = $predecessor
+        failed_predecessors = @([ordered]@{ tag = $tag; sha256 = $script:ReleaseIdentity.Sha256; failed = 'live-check' })
+    }
+    $records = Join-Path $folder 'release-records'
+    $passReadback = {
+        param([string]$ReleaseTag, [string]$Sha256)
+        $null = New-Item -ItemType Directory -Force (Join-Path $records $ReleaseTag)
+        [IO.File]::WriteAllText((Join-Path $records ($ReleaseTag + '\publication.json')), ([ordered]@{ tag = $ReleaseTag; readback = 'pass'; package_sha256 = $Sha256 } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    }
+    $install = {
+        param([string]$LocalAppData, [string]$Record, [string]$ReleaseTag, [string]$PackagePath)
+        $environment = @{ LOCALAPPDATA = $LocalAppData }
+        Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Install-Canonical.ps1'), '-Tag', $ReleaseTag, '-Package', $PackagePath, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
+    }
+    $stores = @{}
+    foreach ($name in @('fresh', 'partial', 'unexpected', 'superseded')) { $stores[$name] = Join-Path $folder ($name + '-localappdata'); $null = New-Dlss5TestStore $stores[$name] }
+    $slotOf = { param($Name) Join-Path $stores[$Name] 'Pluri-Bot\DLSS5-Bot.cmd' }
+    $trustOf = { param($Name) Invoke-Dlss5WithLocalAppData -Path $stores[$Name] -Action { (Read-PluriBotTrustState).Trust } }
+    # The release's engine record and the DLSS history entry it is entitled to, beside its release record.
+    $releaseTrusted = { param($Trust) $Trust.EngineEntries[[int]$script:ReleaseIdentity.Version] -ceq $script:ReleaseIdentity.EngineSha256 -and $Trust.Releases[$script:ReleasePair] -ceq $script:ReleaseIdentity.PublishedSha256 -and $Trust.MissionEngines.ContainsKey('dlss5') -and $Trust.MissionEngines['dlss5'].Contains([int]$script:ReleaseIdentity.Version) }
+    # The store's files and hashes, without the bootstrap lock, an empty file the install creates to take the lock its guard check runs under.
+    $listing = { param($Name) $root = Join-Path $stores[$Name] 'Pluri-Bot'; @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Where-Object { $_.Name -cne '.bootstrap.lock' } | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length) + ' ' + [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))) }) -join "`n" }
+    # Without a passing readback recorded on this machine, nothing is installed or trusted.
+    $before = & $listing 'fresh'
+    $refused = & $install $stores['fresh'] $emptyBefore $tag $release
+    Assert-Dlss5True ($refused.ExitCode -ne 0 -and ($refused.StandardError + $refused.StandardOutput).Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $($refused.StandardError)"
+    Assert-Dlss5Equal (& $listing 'fresh') $before 'The refused install changed the store.'
+    & $passReadback $tag $script:ReleaseIdentity.Sha256
+    # An empty slot takes the release with its engine record, its DLSS history entry and its release record; running it again keeps it.
+    $first = & $install $stores['fresh'] $emptyBefore $tag $release
+    Assert-Dlss5Equal $first.ExitCode 0 "The install into the empty slot failed: $($first.StandardError)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'fresh'))) -Right $script:ReleaseBytes) 'The install did not place the release in the slot.'
+    Assert-Dlss5True (& $releaseTrusted (& $trustOf 'fresh')) 'The install did not record the release''s engine, its DLSS history entry and the release.'
+    $again = & $install $stores['fresh'] $emptyBefore $tag $release
+    Assert-Dlss5True ($again.ExitCode -eq 0 -and $again.StandardOutput.Contains('already in place')) "A retry over the installed release did not keep it: $($again.StandardOutput) $($again.StandardError)"
+    # A stop after the release record and before the engine record and the slot, the order the install writes them in, made by the engine's
+    # own writer: the retry writes the engine record with its history entry, and the slot.
+    Invoke-Dlss5WithLocalAppData -Path $stores['partial'] -Action {
+        $lock = Enter-PluriBotBootstrapLock
+        try { Write-PluriBotReleaseTrust -Identity $script:ReleaseIdentity }
+        finally { Exit-PluriBotBootstrapLock -Lock $lock }
+    }
+    $resumed = & $install $stores['partial'] $emptyBefore $tag $release
+    Assert-Dlss5Equal $resumed.ExitCode 0 "The resumed install failed: $($resumed.StandardError)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'partial'))) -Right $script:ReleaseBytes) 'The resumed install did not place the release in the slot.'
+    Assert-Dlss5True (& $releaseTrusted (& $trustOf 'partial')) 'The resumed install did not complete the engine record and its DLSS history entry.'
+    # Bytes the record does not expect stop the install with the store as it was.
+    [IO.File]::WriteAllBytes((& $slotOf 'unexpected'), $previous)
+    $before = & $listing 'unexpected'
+    $stopped = & $install $stores['unexpected'] $emptyBefore $tag $release
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and ($stopped.StandardError + $stopped.StandardOutput).Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $($stopped.StandardError)"
+    Assert-Dlss5Equal (& $listing 'unexpected') $before 'The stopped install changed the store.'
+    # A release whose live check failed stays installed with the trust its install wrote, and its successor's record names it in
+    # canonical_before, so the successor installs over it and records itself beside it.
+    $earlier = & $install $stores['superseded'] $emptyBefore $tag $release
+    Assert-Dlss5Equal $earlier.ExitCode 0 "Could not install the release that precedes the failed live check: $($earlier.StandardError)"
+    $responses = Join-Path $folder 'failed-live-check-responses'
+    Write-Dlss5RecordedRelease -Folder $responses -Package $script:ReleaseBytes -Index @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 404 } }
+    $liveEnvironment = @{ LOCALAPPDATA = $stores['superseded']; PLURI_BOT_TEST_RECORDED_RESPONSES = $responses }
+    $canonical = & $slotOf 'superseded'
+    $failedLive = Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $canonical, '--internal-live-check') -InputLines @() -WorkingDirectory $folder -Environment $liveEnvironment
+    Assert-Dlss5Equal $failedLive.ExitCode 1 "The live check did not report a refusal: $($failedLive.StandardError)"
+    $report = $failedLive.StandardOutput.Trim() | ConvertFrom-Json
+    Assert-Dlss5True ($report.outcome -ceq 'refused' -and $report.category -ceq 'http' -and $report.reason.Contains('GitHub answered HTTP 404')) "The live check failed for another reason: $($failedLive.StandardOutput)"
+    & $passReadback ('v' + $successorPair) $successorIdentity.Sha256
+    $over = & $install $stores['superseded'] $overFailed ('v' + $successorPair) $successor
+    Assert-Dlss5Equal $over.ExitCode 0 "The install over the failed live check's release failed: $($over.StandardError)"
+    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'superseded'))) -Right $successorBytes) 'The successor did not replace the release whose live check failed.'
+    $trust = & $trustOf 'superseded'
+    Assert-Dlss5True ((& $releaseTrusted $trust) -and $trust.Releases[$successorPair] -ceq $successorIdentity.PublishedSha256) 'The successor''s install did not record it beside the earlier release.'
+}
