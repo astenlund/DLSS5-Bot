@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$OutputPath)
+param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$OutputPath, [string]$PairsFile = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -9,7 +9,26 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
 # Legacy packages name their engine functions with the Dlss5 prefix and new-line engines with PluriBot; both render here.
 $prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
 $identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes ([IO.File]::ReadAllBytes($Package)) -Strict
-$template = & ('Get-' + $prefix + 'MissionTemplate') -Files $identity.MissionFiles -MissionId $identity.MissionId
+# Reverse each recorded change in its source file before rendering, while placeholders are still literal.
+if ($PairsFile.Length -gt 0) {
+    $newline = [string][char]13 + [char]10
+    foreach ($pair in @((Get-Content -Raw -LiteralPath $PairsFile | ConvertFrom-Json).pairs | Where-Object { $null -ne $_.PSObject.Properties['file'] })) {
+        $name = [string]$pair.file
+        if (-not $identity.MissionFiles.Contains($name) -or ($name -cne 'MISSION.md' -and -not $name.StartsWith('INSTRUCTIONS.', [StringComparison]::Ordinal))) {
+            throw "The recorded change '$($pair.where)' names no prompt file in the candidate: $name"
+        }
+        $text = $utf8.GetString([byte[]]$identity.MissionFiles[$name])
+        $after = $pair.after.Replace("`n", $newline)
+        $start = $text.IndexOf($after, [StringComparison]::Ordinal)
+        if ($start -lt 0) { throw "Recorded change not found in ${name}: $($pair.where)" }
+        if ($after.Length -eq 0 -or $text.IndexOf($after, $start + 1, [StringComparison]::Ordinal) -ge 0) {
+            throw "Recorded change is ambiguous in ${name}: $($pair.where)"
+        }
+        $before = $pair.before.Replace("`n", $newline)
+        $identity.MissionFiles[$name] = $utf8.GetBytes($text.Remove($start, $after.Length).Insert($start, $before))
+    }
+}
+$template =& ('Get-' + $prefix + 'MissionTemplate') -Files $identity.MissionFiles -MissionId $identity.MissionId
 $result = [ordered]@{}
 foreach ($case in @(
     @{ Mode = 'default'; Task = ''; Diagnosis = $null },

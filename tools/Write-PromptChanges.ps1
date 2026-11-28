@@ -2,10 +2,9 @@ param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Output)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Writes the prompt changes file tools/Compare-PromptParity.ps1 reads, from the release record's prompt_changes: each changed block cut
-# between the same two anchors from the baseline release's mission, as its tagged commit holds it, and from this repository's mission, so
-# every pair is exact text rather than retyped. Each start anchor must occur once in its file, and each end anchor after it. A release whose
-# baseline is the legacy fixture has no mission source in this repository, so it has no prompt changes file.
+# Writes the recorded changes for Compare-PromptParity.ps1. For a change that names a mission file, cut the block between its two anchors
+# from the baseline tag and from the working tree. A change without a file supplies the exact before and after text from the rendered
+# prompts. A release that uses the legacy fixture skips prompt parity and has no prompt changes file.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
@@ -26,16 +25,27 @@ function Get-Dlss5Block {
 }
 
 $pairs = foreach ($change in $record.prompt_changes) {
-    foreach ($field in @('where', 'file', 'start', 'end')) { if ([string]::IsNullOrEmpty([string](Get-Dlss5RecordField $change $field))) { throw "A prompt change of the release record has no $field." } }
-    if ($change.file -cnotmatch '\A[A-Za-z0-9._-]+\z') { throw "The prompt change file $($change.file) is not a mission file name." }
+    $where = Get-Dlss5RecordField $change 'where'
+    if ($where -isnot [string] -or $where.Length -eq 0) { throw 'A prompt change of the release record has no where label.' }
+    if ($null -eq $change.PSObject.Properties['file']) {
+        $before = Get-Dlss5RecordField $change 'before'
+        $after = Get-Dlss5RecordField $change 'after'
+        if ($before -isnot [string] -or $before.Length -eq 0 -or $after -isnot [string] -or $after.Length -eq 0 -or $before -ceq $after) {
+            throw "The rendered prompt change '$where' needs distinct, nonempty before and after text."
+        }
+        [ordered]@{ where = $where; before = $before; after = $after }
+        continue
+    }
+    foreach ($field in @('start', 'end')) { if ([string]::IsNullOrEmpty([string](Get-Dlss5RecordField $change $field))) { throw "A prompt change of the release record has no $field." } }
+    if ([string]$change.file -cnotmatch '\A[A-Za-z0-9._-]+\z') { throw "The prompt change file $($change.file) is not a mission file name." }
     $previous = (& git -C $repository show ($record.baseline.tag + ':mission-dlss5/' + $change.file) | Out-String)
     if ($LASTEXITCODE -ne 0) { throw "The baseline tag $($record.baseline.tag) holds no mission-dlss5/$($change.file)." }
     # git show's output arrives as lines, which Out-String joins again; the blocks are cut with LF endings, so the join changes no block.
     $current = [IO.File]::ReadAllText((Join-Path $repository ('mission-dlss5\' + $change.file)), $utf8)
-    [ordered]@{ where = $change.where; before = (Get-Dlss5Block $previous $change.start $change.end ($record.baseline.tag + ':' + $change.file)); after = (Get-Dlss5Block $current $change.start $change.end $change.file) }
+    [ordered]@{ where = $change.where; file = $change.file; before =(Get-Dlss5Block $previous $change.start $change.end ($record.baseline.tag + ':' + $change.file)); after = (Get-Dlss5Block $current $change.start $change.end $change.file) }
 }
 $document = [ordered]@{
-    description = "Every $Tag wording change to the DLSS prompt and instruction files, as exact before and after text. Compare-PromptParity.ps1 maps each after back to its before and requires everything else to match the baseline $($record.baseline.tag) after normalizing the per-release identity."
+    description = "Exact before and after text for the recorded $Tag prompt changes. Prompt parity reverses file changes in the mission source and reverses changes without a file in the rendered candidate prompt. It compares the result with $($record.baseline.tag) after normalizing the per-release identity."
     pairs = @($pairs)
 }
 $json = (ConvertTo-Json -InputObject $document -Depth 4).Replace($newline, [string][char]10).Replace([string][char]10, $newline) + $newline
