@@ -1075,8 +1075,23 @@ Invoke-Dlss5Case 'package headless absorb edits the mission and keeps the folder
     Assert-Dlss5True (Test-Path -LiteralPath (Join-Path $folder 'INSTRUCTIONS.cleanup-boundary.md')) 'Headless absorb deleted a source file.'
     $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)) -Strict
     Assert-Dlss5True ($after.State.MissionEdited -and -not $after.State.Armed -and $after.State.ReplacedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'Absorb did not disarm and mark the copy as edited against the published mission.'
+    Assert-Dlss5Equal (Get-PluriBotStateOwnRelease $after.State) (Get-PluriBotPairKey $script:CandidateIdentity) 'The first absorb did not record the verified pair it replaced as the copy''s own release.'
     Assert-Dlss5Equal $after.EngineSha256 $script:CandidateIdentity.EngineSha256 'Absorb changed the engine.'
     Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', $status.expect, $folder)).ExitCode 8 'Absorb ran against a mission it did not expect.'
+    # A first absorb of a PROJECT.json without a mission version records the verified pair it replaced too, and the copy shows ? primed.
+    $versionless = New-Dlss5IsolatedLaunchFixture -Name 'package-absorb-versionless'
+    $versionlessStatus = Get-Dlss5LaunchStatus $versionless
+    [void](Invoke-Dlss5IsolatedLaunch -Fixture $versionless -Arguments @('--internal-accept', $versionlessStatus.expect))
+    $projectFolder = Join-Path $versionless.Root 'edits'
+    New-Item -ItemType Directory -Force $projectFolder | Out-Null
+    $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
+    $project.Remove('mission_version')
+    [IO.File]::WriteAllBytes((Join-Path $projectFolder 'PROJECT.json'), $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline))
+    $absorb = Invoke-Dlss5IsolatedLaunch -Fixture $versionless -Arguments @('--internal-absorb', (Get-Dlss5LaunchStatus $versionless).expect, $projectFolder)
+    Assert-Dlss5Equal $absorb.ExitCode 0 "Absorb of a versionless PROJECT.json failed: $($absorb.StandardOutput) $($absorb.StandardError)"
+    $unversioned = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($versionless.Updater)) -Strict
+    Assert-Dlss5True ($null -eq $unversioned.MissionVersion -and (Get-PluriBotStateOwnRelease $unversioned.State) -ceq (Get-PluriBotPairKey $script:CandidateIdentity)) 'A first absorb of a versionless PROJECT.json did not record the verified pair it replaced.'
+    Assert-Dlss5Equal (Get-PluriBotDisplayedPair $unversioned) ([string]$script:CandidateVersion + "'-?'") 'A versionless edited copy was not shown as ? primed.'
     $explode = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-explode')
     Assert-Dlss5Equal $explode.ExitCode 0 "Explode failed: $($explode.StandardError)"
     Assert-Dlss5Equal ([IO.File]::ReadAllText((Join-Path $fixture.Game 'INSTRUCTIONS.cleanup-boundary.md'))) "## Edited`r`npassword = hunter2`r`n" 'Explode did not write the absorbed file.'
@@ -1689,6 +1704,17 @@ Invoke-Dlss5Case 'package a marked build writes trust only in a store with the t
             try { Write-PluriBotReleaseTrust $release } catch [IO.InvalidDataException] { $message = $_.Exception.Message }
             Assert-Dlss5True $message.Contains('writes trust only in an isolated test store') "A marked build recorded a release in a store without the marker: $message"
             Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.Releases.Count 0 'The refused release write wrote a record.'
+            # A local build's own record is the trust it gets in the real store, so it is written without the marker.
+            $localBuild = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5LocalEngineBytes $script:CandidateBytes)
+            $script:PluriBotExecutingIdentity = $localBuild
+            $script:PluriBotExecutingEngineSha256 = $localBuild.EngineSha256
+            Write-PluriBotLocalEngineTrust $localBuild
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.LocalEngines[$localBuild.EngineSha256] ([int]$localBuild.Version) 'A local build did not write its local-engine record in a store without the marker.'
+            # As an update worker, a local build records a release it fetched and verified, which the dev build above was refused.
+            Write-PluriBotReleaseTrust $release
+            Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.Releases[(Get-PluriBotPairKey $release)] $release.PublishedSha256 'A local build did not record a fetched release in a store without the marker.'
+            $script:PluriBotExecutingIdentity = $identity
+            $script:PluriBotExecutingEngineSha256 = $identity.EngineSha256
             # The same bytes without the mark, as a release carries them, write their trust anywhere.
             $released = $identity.PSObject.Copy()
             $released.Mark = $null
@@ -1737,6 +1763,12 @@ Invoke-Dlss5Case 'package own release is set at the first content write and carr
         Assert-Dlss5Equal $kept.State.OwnRelease ([string]$script:LaterVersion + '-' + [string]$later.MissionVersion) 'An engine-only update did not record the release it applied.'
         $whole = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $script:CandidateIdentity -Chosen $later -Trust $trust)
         Assert-Dlss5Equal $whole.State.OwnRelease $null 'A whole-file update kept an own-release record.'
+        # A local draft edited before its genuine release arrived, so recorded without a DLSS release, is offered that release's mission.
+        $draft = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash $script:CandidateIdentity.MissionSha256 -OwnRelease 'none'))
+        $genuine = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = ([int]$script:CandidateIdentity.MissionVersion + 1) })
+        Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ (Get-PluriBotPairKey $genuine) = $genuine.Sha256 } -History @{}
+        $offered = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $draft -Chosen $genuine -Trust (Read-PluriBotTrustState).Trust)
+        Assert-Dlss5True ($offered.State.Update.KeptMission -and $offered.State.Update.OfferedMissionHash -ceq $genuine.MissionSha256 -and $offered.MissionSha256 -ceq $draft.MissionSha256) 'A local draft edited before its genuine release was not offered that release''s mission.'
     }
 }
 
