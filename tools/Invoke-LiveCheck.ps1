@@ -1,4 +1,9 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records'))
+param(
+    [Parameter(Mandatory)][string]$Tag,
+    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records'),
+    # The release record to read instead of this repository's records/releases/<tag>.json, as the suite passes a fixture.
+    [string]$RecordPath = ''
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -7,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 # the release this tag names. Its JSON line goes to the release's folder under the LocalAppData release-records folder.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
+$record = if ($RecordPath.Length -gt 0) { ConvertFrom-Dlss5ReleaseRecord -Text ([IO.File]::ReadAllText($RecordPath, [Text.UTF8Encoding]::new($false, $true))) -Tag $Tag } else { Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag }
 $slot = Join-Path $env:LOCALAPPDATA ('Pluri-Bot\' + $script:Dlss5PackageName)
 if (-not (Test-Path -LiteralPath $slot -PathType Leaf)) { throw "No canonical copy is installed at $slot." }
 $info = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /s /c ""%PLURI_BOT_LIVE_CHECK_COPY%" --internal-live-check"')
