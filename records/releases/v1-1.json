@@ -21,6 +21,7 @@
   "commit": null,
   "outcomes": {
     "verify": "pass",
-    "review": "pass"
+    "review": "pass",
+    "post_review_checks": "pass"
   }
 }
