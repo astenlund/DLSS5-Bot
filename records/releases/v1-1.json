@@ -20,6 +20,7 @@
   "prompt_changes": [],
   "commit": null,
   "outcomes": {
-    "verify": "pass"
+    "verify": "pass",
+    "review": "pass"
   }
 }
