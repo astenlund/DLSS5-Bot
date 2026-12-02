@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "tag": "v1-1",
+  "engine_version": 1,
+  "mission_version": 1,
+  "pluri_bot_tag": "v1",
+  "package_sha256": "b2db192bb757b75e83f89b241954a0c97d0f6ff315b8ad99a0bff01835b57b15",
+  "engine_sha256": "dfd046a73d3681e897ea110a34fc7bcd2b98ebd608337f5cd5ada6c1b76c91e2",
+  "mission_sha256": "01398679a45b218c4e07aea15a3f70a68e4d8eae4bbb2cc7cb245c03f8bf937d",
+  "baseline": {
+    "source": "fixture",
+    "path": "tests/fixtures/DLSS5-ADDER.v67.cmd",
+    "sha256": "35414382fc84514ea47197d5bdb2d01f158b33ecf6d6b8c854cfd3ee99a92140"
+  },
+  "interop_predecessor": null,
+  "failed_predecessors": [],
+  "last_published": null,
+  "canonical_before": null,
+  "changed_cases": [],
+  "prompt_changes": [],
+  "commit": null,
+  "outcomes": {
+    "verify": "pass"
+  }
+}
