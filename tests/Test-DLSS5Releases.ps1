@@ -132,7 +132,7 @@ Invoke-Dlss5Case 'releases reader accepts the latest release and refuses each br
         'network failure' = @{ Arguments = @{ Index = @{ ($script:ReleaseApi + '/releases/assets/12') = @{ status = 302; location = ($script:ReleaseAssetHost + 'unreachable') } } }; Category = 'network'; Message = ('No recorded response for ' + $script:ReleaseAssetHost + 'unreachable.') }
     }
     $packages = [ordered]@{
-        'engine mark' = @{ Bytes = $script:CandidateBytes; Message = 'carries the dev build mark' }
+        'engine mark' = @{ Bytes = $script:CandidateDevBytes; Message = 'carries the dev build mark' }
         'local mark' = @{ Bytes = (ConvertTo-Dlss5UnmarkedBytes $script:CandidateBytes 'local'); Message = 'carries the local build mark' }
         'another declared file name' = @{ Bytes = (New-Dlss5ProjectVariantBytes @{ package_file = 'Other.cmd' }); Message = 'declares the file name Other.cmd, not DLSS5-Bot.cmd' }
         'not in published form' = @{ Bytes = (ConvertTo-Dlss5UnmarkedBytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -State (New-Dlss5StateLines -Armed $true))); Message = 'is not a DLSS package in published form' }

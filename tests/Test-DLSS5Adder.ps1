@@ -196,7 +196,7 @@ function Add-Dlss5TargetDisplayFixture {
 function New-Dlss5TestStore {
     param([Parameter(Mandatory=$true)][string]$LocalAppData)
 
-    # An isolated store carries the test-store marker at its root, the only kind of store where the marked candidate writes trust.
+    # An isolated store carries the test-store marker at its root, the only kind of store where a marked candidate writes trust.
     $store = Join-Path $LocalAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
     [IO.File]::WriteAllText((Join-Path $store 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())

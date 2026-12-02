@@ -58,7 +58,7 @@ foreach ($hostName in @($Hosts.Split(',', [StringSplitOptions]::RemoveEmptyEntri
         [IO.File]::WriteAllBytes((Get-PluriBotStorePath 'DLSS5-Bot.cmd'), $candidateBytes)
         $lock = Enter-PluriBotBootstrapLock
         try {
-            # The isolated store is a test store, where the marked candidate records itself as the release the copy was edited from.
+            # The isolated store is a test store, where a marked candidate too records itself as the release the copy was edited from.
             [IO.File]::WriteAllText((Get-PluriBotStorePath 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
             Write-PluriBotReleaseTrust $release
         }
