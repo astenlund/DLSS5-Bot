@@ -1,6 +1,6 @@
 {
-  "engine_version": 67,
-  "pluri_bot_tag": "legacy-v67",
-  "pluri_bot_commit": "fc709bbe7514bd6da9aeb51a6116c31d6901c95e",
-  "engine_sha256": "2701fafcded1e2ed1a206c7eaf4b925186922a12675be3eee2f0492d2e747ef4"
+  "engine_version": 1,
+  "pluri_bot_tag": "v1",
+  "pluri_bot_commit": "edb1d9fadb59fedec60c986b56a7bc92dfb9dca8",
+  "engine_sha256": "dfd046a73d3681e897ea110a34fc7bcd2b98ebd608337f5cd5ada6c1b76c91e2"
 }
