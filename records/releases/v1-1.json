@@ -18,10 +18,13 @@
   "canonical_before": null,
   "changed_cases": [],
   "prompt_changes": [],
-  "commit": null,
+  "commit": "bee90176290166e5b95c8768c17a5891f26ab82b",
   "outcomes": {
     "verify": "pass",
     "review": "pass",
-    "post_review_checks": "pass"
+    "post_review_checks": "pass",
+    "workflow": "pass",
+    "publication": "pass",
+    "readback": "pass"
   }
 }
