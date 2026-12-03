@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records'))
+param([Parameter(Mandatory)][string]$Tag, [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 

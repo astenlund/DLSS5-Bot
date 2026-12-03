@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Package = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'),
-    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records'),
+    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'),
     [string]$PluriBotTree = '',
     [string]$ReleaseCandidate = ''
 )

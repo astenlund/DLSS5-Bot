@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
-    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records'),
+    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'),
     # The release record to read instead of this repository's records/releases/<tag>.json, as the suite passes a fixture.
     [string]$RecordPath = ''
 )

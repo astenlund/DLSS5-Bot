@@ -162,7 +162,7 @@ public static class Dlss5OffscreenDesktop
 $delegationKey = 'HKCU:\Console\%%Startup'
 $delegationNames = @('DelegationConsole', 'DelegationTerminal')
 $conhost = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
-$recordPath = Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\test-runs\console-delegation-restore.json'
+$recordPath = Join-Path $env:LOCALAPPDATA 'Pluri-Bot\test-runs\console-delegation-restore.json'
 
 # Each delegation setting's current value, null where it is absent. A missing key confirms absence; any other read failure confirms nothing and stops the caller.
 function Get-Dlss5ConsoleDelegation {
@@ -205,8 +205,8 @@ function Restore-Dlss5ConsoleDelegation {
 
 # Only one runner may own the delegation record. A record found while holding this mutex can only come from a run
 # that was killed or whose restoration failed, so restoring it is safe; a live run makes this runner refuse to start.
-# The mutex keeps its old name with the console-delegation record it guards, so this runner and one on a branch before the rename still
-# exclude each other until the switchover moves that record.
+# The mutex keeps its name from before the rename, so this runner and one on an older branch, which keeps its record in the legacy
+# folder, still exclude each other while either changes the console host setting.
 $runnerMutex = [Threading.Mutex]::new($false, 'Local\DLSS5-ADDER-SUITE-RUNNER')
 try { $owned = $runnerMutex.WaitOne(0) }
 catch [Threading.AbandonedMutexException] { $owned = $true }

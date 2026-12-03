@@ -30,7 +30,7 @@ param(
     [string]$TestsPath = (Join-Path $PSScriptRoot '..\tests'),
     [string]$RunnerPath = (Join-Path $PSScriptRoot 'Invoke-SuiteOffscreen.ps1'),
     # The runner removes this only after confirming the console host is restored, so its presence after a run means the restoration failed. Only read here, never deleted.
-    [string]$ConsoleRecordPath = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\test-runs\console-delegation-restore.json'),
+    [string]$ConsoleRecordPath = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\test-runs\console-delegation-restore.json'),
     # With -RecordFrom, nothing runs: the finished full suite output named here, of the copy named by -BaselinePath, is saved as -RecordPath for the next release to start from.
     [Parameter(Mandatory, ParameterSetName = 'Record')][string]$RecordFrom,
     [Parameter(ParameterSetName = 'Record')][string]$RecordPath = '',

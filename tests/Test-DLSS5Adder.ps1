@@ -9,10 +9,10 @@ $script:Passed = 0
 $script:Failures = [System.Collections.Generic.List[string]]::new()
 $script:CasesRun = 0
 $script:CaseTimes = [System.Collections.Generic.List[object]]::new()
-$script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/test-runs'))
+$script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Pluri-Bot/test-runs'))
 [IO.Directory]::CreateDirectory($script:ScratchBase) | Out-Null
-# This machine's notes stay in the old folder until the switchover; the live cases that read them name it.
-$script:RealStore = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER'))
+# This machine's store, whose notes the live cases read.
+$script:RealStore = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Pluri-Bot'))
 # In-process cases run against an isolated store whose root holds this run's scratch, so the engine's store-relative guards accept the
 # scratch paths and nothing in-process reaches this machine's store. A launched child gets the same store unless its case names another.
 $script:ScratchRun = Join-Path $script:ScratchBase ('dlss5-tests-' + [Guid]::NewGuid().ToString('N'))

@@ -1,5 +1,5 @@
 param(
-    [string]$TermsPath = (Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\release-records\sweep-terms.txt'),
+    [string]$TermsPath = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records\sweep-terms.txt'),
     [string]$Root = (Join-Path $PSScriptRoot '..'),
     [string]$Revision = '',
     [string]$Range = ''
