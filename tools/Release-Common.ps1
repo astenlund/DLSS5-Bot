@@ -1,6 +1,6 @@
-# Dot-sourced by the release tools: reading and checking release records, the pair rules of publication, and reading GitHub's release
-# listings. records/releases/README.md describes the release record. Nothing here writes; the functions take what they check as arguments,
-# so the suite runs them against fixtures instead of the live API.
+# Dot-sourced by the release tools: reading and checking release records, the pair rules of publication, the text rules of the repository's
+# files, and reading GitHub's release listings. records/releases/README.md describes the release record. Nothing here writes; the functions
+# take what they check as arguments, so the suite runs them against fixtures instead of the live API.
 Set-StrictMode -Version Latest
 
 $script:Dlss5ReleaseRepository = 'astenlund/DLSS5-Bot'
@@ -110,6 +110,43 @@ function Read-Dlss5OtherReleaseRecords {
     }
 
     return $records
+}
+
+function Get-Dlss5TextForm {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
+
+    # The facts the text rules judge: a byte-order mark, bare CR or LF, a terminal newline and non-ASCII bytes.
+    $bare = 0
+    $nonAscii = 0
+    for ($index = 0; $index -lt $Bytes.Length; $index++) {
+        $byte = $Bytes[$index]
+        if ($byte -gt 127) { $nonAscii++ }
+        if ($byte -eq 13 -and ($index + 1 -ge $Bytes.Length -or $Bytes[$index + 1] -ne 10)) { $bare++ }
+        if ($byte -eq 10 -and ($index -eq 0 -or $Bytes[$index - 1] -ne 13)) { $bare++ }
+    }
+    $bom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
+    $terminal = $Bytes.Length -ge 2 -and $Bytes[$Bytes.Length - 2] -eq 13 -and $Bytes[$Bytes.Length - 1] -eq 10
+
+    return [pscustomobject]@{ Bom = $bom; Bare = $bare; Terminal = $terminal; NonAscii = $nonAscii }
+}
+
+function Get-Dlss5UnfitTextFiles {
+    param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Tag)
+
+    # The repository's text files must be ASCII with uniform CRLF and a terminal newline, since a release builds from them. The rules cover
+    # the tracked files, apart from the historical package fixtures, and the release record of the tag. The author commits that record only
+    # before tagging, so the verifier would otherwise never scan it. Returns the names of the files that break the rules.
+    $names = @(& git -C $Repository ls-files -- . ':!tests/fixtures/*.cmd')
+    if ($LASTEXITCODE -ne 0) { throw "Git cannot list the files of $Repository" }
+    $record = 'records/releases/' + $Tag + '.json'
+    if ($names -cnotcontains $record) { $names += $record }
+
+    return @(foreach ($name in $names) {
+        $file = Join-Path $Repository $name
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        $text = Get-Dlss5TextForm ([IO.File]::ReadAllBytes($file))
+        if ($text.Bom -or $text.Bare -gt 0 -or -not $text.Terminal -or $text.NonAscii -gt 0) { $name }
+    })
 }
 
 function Get-Dlss5BaselineRefusals {

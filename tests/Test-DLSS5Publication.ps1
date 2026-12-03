@@ -185,6 +185,24 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
     }
 }
 
+Invoke-Dlss5Case 'publication verification scans the release record before the author commits it' {
+    # The author writes the release record before the verification and commits it only before tagging, so the verifier finds it untracked
+    # beside the tracked files.
+    $repository = Join-Path $script:ScratchRoot 'publication-text-files'
+    $null = New-Item -ItemType Directory -Force (Join-Path $repository 'records/releases')
+    [void](Invoke-Dlss5Git -Repository $repository init)
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText((Join-Path $repository 'tracked.txt'), "tracked`r`n", $utf8)
+    [void](Invoke-Dlss5Git -Repository $repository add -- 'tracked.txt')
+    $record = Join-Path $repository 'records/releases/v1-1.json'
+    [IO.File]::WriteAllText($record, "{ `"where`": `"cafe`" }`r`n", $utf8)
+    Assert-Dlss5Equal ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') '' 'The text check refused an ASCII release record.'
+    # The author writes a prompt change's where label by hand, and the record reader accepts any UTF-8, so a literal non-ASCII character can
+    # reach the record.
+    [IO.File]::WriteAllText($record, "{ `"where`": `"caf$([char]0xE9)`" }`r`n", $utf8)
+    Assert-Dlss5Equal ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') 'records/releases/v1-1.json' 'The text check did not refuse an untracked release record that is not ASCII.'
+}
+
 Invoke-Dlss5Case 'publication reads a Pluri-Bot release record that is unreadable, incomplete or complete' {
     # The contents API response for a record on Pluri-Bot's main branch, as Read-Dlss5EngineReleases receives it; a record is filled in as its
     # release goes on, so an incomplete one is ordinary.
