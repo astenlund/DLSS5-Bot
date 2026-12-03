@@ -385,9 +385,11 @@ Invoke-Dlss5Case 'switchover with a successor places it over legacy v67 after a 
     # After a failed live check the switchover ran to its end with the failed release, which stays installed and keeps legacy trust aside;
     # the successor keeps its blocking copy and installs over it.
     $store = New-Dlss5SwitchoverStore 'successor-live-check' -NoSession
-    $first = New-Dlss5SwitchoverRelease -Store $store -Bytes $script:ReleaseBytes -Index @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 404 } }
+    $first = New-Dlss5SwitchoverRelease -Store $store -Bytes $script:ReleaseBytes
+    Write-Dlss5RecordedRelease -Folder $first.Responses -Package $script:ReleaseBytes -Checksum ('0' * 64)
     $result = Invoke-Dlss5Switchover -Store $store -Release $first
-    Assert-Dlss5True ($result.ExitCode -ne 0 -and (Get-Dlss5SwitchoverText $result).Contains('The live check of')) "The failed live check did not stop the switchover: $(Get-Dlss5SwitchoverText $result)"
+    $text = ConvertTo-Dlss5UnwrappedText (Get-Dlss5SwitchoverText $result)
+    Assert-Dlss5True ($result.ExitCode -ne 0 -and $text.Contains('does not match its checksum asset') -and $text.Contains("The live check of $($first.Tag) failed: stop the release")) "The checksum mismatch did not stop the switchover: $text"
     Assert-Dlss5Equal @(Get-Dlss5LegacyTrustLines -Path $store.Old).Count 0 'Legacy trust returned after the failed live check.'
     $successor = New-Dlss5SwitchoverRelease -Store $store -Bytes $successorBytes -Name 'successor' -Fields @{ last_published = $failedRelease; canonical_before = $failedRelease; failed_predecessors = @([ordered]@{ tag = $failedRelease.tag; sha256 = $failedRelease.sha256; failed = 'live-check' }) }
     $result = Invoke-Dlss5Switchover -Store $store -Release $successor

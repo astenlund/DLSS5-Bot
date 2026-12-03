@@ -294,12 +294,36 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     Assert-Dlss5Equal $failedLive.ExitCode 1 "The live check did not report a refusal: $($failedLive.StandardError)"
     $report = $failedLive.StandardOutput.Trim() | ConvertFrom-Json
     Assert-Dlss5True ($report.outcome -ceq 'refused' -and $report.category -ceq 'http' -and $report.reason.Contains('GitHub answered HTTP 404')) "The live check failed for another reason: $($failedLive.StandardOutput)"
+    # The wrapper reports an HTTP refusal as a request to rerun the live check.
+    $liveCheck = {
+        param([string]$ReleaseTag, [string]$Record, [string]$Responses)
+        $environment = @{ LOCALAPPDATA = $stores['superseded']; PLURI_BOT_TEST_RECORDED_RESPONSES = $Responses }
+        Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-LiveCheck.ps1'), '-Tag', $ReleaseTag, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
+    }
+    $rerun = & $liveCheck $tag $emptyBefore $responses
+    Assert-Dlss5True ($rerun.ExitCode -ne 0 -and $rerun.StandardOutput.Contains('live check retry:') -and (ConvertTo-Dlss5UnwrappedText ($rerun.StandardError + $rerun.StandardOutput)).Contains("The live check of $tag could not complete (http): run it again later")) "The wrapper did not send an HTTP refusal to a rerun: $($rerun.StandardError)"
+    # The engine reports a body read that ends early as disk. A missing body in the recorded responses produces the same category.
+    $missingBody = Join-Path $folder 'missing-body-responses'
+    Write-Dlss5RecordedRelease -Folder $missingBody -Package $script:ReleaseBytes
+    [IO.File]::Delete((Join-Path $missingBody 'package.bin'))
+    $incomplete = & $liveCheck $tag $emptyBefore $missingBody
+    $message = ConvertTo-Dlss5UnwrappedText ($incomplete.StandardError + $incomplete.StandardOutput)
+    Assert-Dlss5True ($incomplete.ExitCode -ne 0 -and $incomplete.StandardOutput.Contains('"category":"disk"') -and $incomplete.StandardOutput.Contains('live check retry:') -and $message.Contains("The live check of $tag could not complete (disk): run it again later. Leave live_check unset while the check is pending.")) "The wrapper did not send a disk refusal to a rerun: $message"
+    $badChecksum = Join-Path $folder 'bad-checksum-responses'
+    Write-Dlss5RecordedRelease -Folder $badChecksum -Package $script:ReleaseBytes -Checksum ('0' * 64)
+    $failed = & $liveCheck $tag $emptyBefore $badChecksum
+    Assert-Dlss5True ($failed.ExitCode -ne 0 -and $failed.StandardOutput.Contains('does not match its checksum asset') -and (ConvertTo-Dlss5UnwrappedText ($failed.StandardError + $failed.StandardOutput)).Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a checksum mismatch: $($failed.StandardOutput) $($failed.StandardError)"
     & $passReadback ('v' + $successorPair) $successorIdentity.Sha256
     $over = & $install $stores['superseded'] $overFailed ('v' + $successorPair) $successor
     Assert-Dlss5Equal $over.ExitCode 0 "The install over the failed live check's release failed: $($over.StandardError)"
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'superseded'))) -Right $successorBytes) 'The successor did not replace the release whose live check failed.'
     $trust = & $trustOf 'superseded'
     Assert-Dlss5True ((& $releaseTrusted $trust) -and $trust.Releases[$successorPair] -ceq $successorIdentity.PublishedSha256) 'The successor''s install did not record it beside the earlier release.'
+    # A latest release other than the installed one is no reason to rerun, so the wrapper stops the release.
+    $otherLatest = Join-Path $folder 'other-latest-responses'
+    Write-Dlss5RecordedRelease -Folder $otherLatest -Package $script:ReleaseBytes
+    $stopped = & $liveCheck ('v' + $successorPair) $overFailed $otherLatest
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)).Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $($stopped.StandardError)"
 }
 
 Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {

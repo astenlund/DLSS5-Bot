@@ -405,5 +405,5 @@ $fixture = @(if ($RecordPath.Length -gt 0) { '-RecordPath', $RecordPath })
 if ($LASTEXITCODE -ne 0) { throw 'The install failed; the switchover stops. Run it again once the cause is fixed.' }
 Stop-SwitchoverIfRequested 'install'
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-LiveCheck.ps1') -Tag $Tag -RecordsRoot $records @fixture
-if ($LASTEXITCODE -ne 0) { throw "The live check of $Tag failed: the legacy trust stays set aside and $Tag stays installed until a successor passes both checks." }
+if ($LASTEXITCODE -ne 0) { throw "The switchover is paused at the live check of $Tag. The legacy trust stays set aside and $Tag stays installed. Follow the live check message above." }
 Write-SwitchoverLine "switchover to $Tag complete. Replace each game copy with the published package, rename its game notes to DLSS5-Bot.md, and commit that where Git tracks the game folder."

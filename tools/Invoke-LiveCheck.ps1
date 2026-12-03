@@ -27,7 +27,7 @@ try {
     $process.StandardInput.Close()
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(300000)) { $process.Kill($true); throw 'The live check did not finish within five minutes.' }
+    if (-not $process.WaitForExit(300000)) { $process.Kill($true); throw "The live check of $Tag did not finish within five minutes: run it again later. Leave live_check unset while the check is pending." }
     $process.WaitForExit()
     $exitCode = $process.ExitCode
 }
@@ -36,8 +36,20 @@ $lines = @($stdout.Result -split "`r?`n" | Where-Object { $_.StartsWith('{', [St
 $folder = Join-Path $RecordsRoot $Tag
 $null = New-Item -ItemType Directory -Force -Path $folder
 [IO.File]::WriteAllText((Join-Path $folder 'live-check.txt'), $stdout.Result + $stderr.Result, [Text.UTF8Encoding]::new($false))
-if ($lines.Count -ne 1) { throw "The live check exited $exitCode without one report line: $($stderr.Result.Trim())" }
-$report = $lines[0] | ConvertFrom-Json -DateKind String
-$passed = $exitCode -eq 0 -and $report.outcome -ceq 'current' -and $report.tag -ceq $Tag -and $report.release_sha256 -ceq $record.package_sha256
-"live check $(if ($passed) { 'pass' } else { 'fail' }): $($lines[0])"
-if (-not $passed) { throw "The live check of $Tag failed: stop the release; the installed copy stays, and a later release supersedes this one." }
+if ($lines.Count -ne 1) { throw "The live check of $Tag exited $exitCode and printed $($lines.Count) report lines: run it again later. Leave live_check unset while the check is pending. $($stderr.Result.Trim())" }
+try { $report = $lines[0] | ConvertFrom-Json -AsHashtable -DateKind String }
+catch { throw "The live check of $Tag printed an unreadable report: run it again later. Leave live_check unset while the check is pending. $($_.Exception.Message)" }
+$outcome = $report['outcome']
+$category = $report['category']
+$current = $exitCode -eq 0 -and $outcome -ceq 'current'
+$passed = $current -and $report['tag'] -ceq $Tag -and $report['release_sha256'] -ceq $record.package_sha256
+# The reader reports invalid package content or release metadata as parse. It can report an interrupted download as disk,
+# so the script keeps refusals outside parse pending.
+# The launcher can fail after the engine prints its report, so require the exit code to agree with the report.
+$failed = ($current -and -not $passed) -or ($exitCode -eq 1 -and ($outcome -ceq 'other-release' -or ($outcome -ceq 'refused' -and $category -ceq 'parse')))
+"live check $(if ($passed) { 'pass' } elseif ($failed) { 'fail' } else { 'retry' }): $($lines[0])"
+if ($failed) { throw "The live check of $Tag failed: stop the release; the installed copy stays, and a later release supersedes this one." }
+if (-not $passed) {
+    $reason = if ($exitCode -eq 1 -and $outcome -ceq 'refused' -and $category) { $category } else { "exit $exitCode" }
+    throw "The live check of $Tag could not complete ($reason): run it again later. Leave live_check unset while the check is pending."
+}
