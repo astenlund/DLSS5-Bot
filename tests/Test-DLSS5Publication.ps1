@@ -136,8 +136,16 @@ Invoke-Dlss5Case 'publication of two candidates for the same successor publishes
     $one = New-Dlss5PublicationCandidate -Sha256 ('1' * 64)
     $records = @{ 'v1-1' = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $one -Fields @{ outcomes = @{ readback = 'fail' } }) -Tag 'v1-1') }
     $last = @{ last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) } }
-    foreach ($pair in @(@(@{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('4' * 64) }, @{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('5' * 64) }), @(@{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('4' * 64) }, @{ Engine = 2; EngineSha256 = ('f' * 64); Sha256 = ('6' * 64) }), @(@{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('4' * 64) }, @{ Engine = 2; Mission = 2; EngineSha256 = ('f' * 64); MissionSha256 = ('d' * 64); Sha256 = ('7' * 64) }))) {
-        if ($pair.Count -ne 2) { throw 'A candidate pair does not hold two candidates.' }
+    # Each row holds the first candidate, the second, and the reason that refuses the second: the pair is published, the pair is no longer
+    # higher than the highest published, or the record was prepared before the latest publication.
+    $missionTwo = @{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('4' * 64) }
+    $rows = @(
+        , @($missionTwo, @{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('5' * 64) }, 'Release v1-2 is already published; a published pair is never reused.')
+        , @($missionTwo, @{ Engine = 2; EngineSha256 = ('f' * 64); Sha256 = ('6' * 64) }, 'Release v2-1 is not higher than v1-2, the highest pair published')
+        , @($missionTwo, @{ Engine = 2; Mission = 2; EngineSha256 = ('f' * 64); MissionSha256 = ('d' * 64); Sha256 = ('7' * 64) }, "The release record's last published release, v1-1, is not v1-2 with the SHA-256 its record names")
+    )
+    foreach ($pair in $rows) {
+        if ($pair.Count -ne 3) { throw 'A candidate row does not hold two candidates and a reason.' }
         $first = $pair[0]
         $second = $pair[1]
         $firstCandidate = New-Dlss5PublicationCandidate @first
@@ -149,7 +157,7 @@ Invoke-Dlss5Case 'publication of two candidates for the same successor publishes
         $afterRecords = $records.Clone()
         $afterRecords[('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion)] = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $firstCandidate) -Tag ('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion)
         $refusals = @(Get-Dlss5PublicationOutcome -Candidate $secondCandidate -Releases $after -Records $afterRecords -EngineReleases $engines -Fields $last)
-        Assert-Dlss5True ($refusals.Count -ge 1) "The second candidate $('v' + $secondCandidate.Version + '-' + $secondCandidate.MissionVersion) was not refused once the first was published."
+        Assert-Dlss5True (@($refusals | Where-Object { $_.Contains($pair[2]) }).Count -eq 1) "The second candidate $('v' + $secondCandidate.Version + '-' + $secondCandidate.MissionVersion) was not refused for its reason once the first was published: $($refusals -join ' | ')"
     }
 }
 
@@ -273,7 +281,8 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     # Without a passing readback recorded on this machine, nothing is installed or trusted.
     $before = & $listing 'fresh'
     $refused = & $install $stores['fresh'] $emptyBefore $tag $release
-    Assert-Dlss5True ($refused.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($refused.StandardError + $refused.StandardOutput)).Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $($refused.StandardError)"
+    $refusedText = ConvertTo-Dlss5UnwrappedText ($refused.StandardError + $refused.StandardOutput)
+    Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refusedText.Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $refusedText"
     Assert-Dlss5Equal (& $listing 'fresh') $before 'The refused install changed the store.'
     & $passReadback $tag $script:ReleaseIdentity.Sha256
     # An empty slot takes the release with its engine record, its DLSS history entry and its release record; running it again keeps it.
@@ -298,7 +307,8 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     [IO.File]::WriteAllBytes((& $slotOf 'unexpected'), $previous)
     $before = & $listing 'unexpected'
     $stopped = & $install $stores['unexpected'] $emptyBefore $tag $release
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)).Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $($stopped.StandardError)"
+    $stoppedText = ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stoppedText.Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $stoppedText"
     Assert-Dlss5Equal (& $listing 'unexpected') $before 'The stopped install changed the store.'
     # A release whose live check failed stays installed with the trust its install wrote, and its successor's record names it in
     # canonical_before, so the successor installs over it and records itself beside it.
@@ -319,7 +329,8 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
         Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-LiveCheck.ps1'), '-Tag', $ReleaseTag, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
     }
     $rerun = & $liveCheck $tag $emptyBefore $responses
-    Assert-Dlss5True ($rerun.ExitCode -ne 0 -and $rerun.StandardOutput.Contains('live check retry:') -and (ConvertTo-Dlss5UnwrappedText ($rerun.StandardError + $rerun.StandardOutput)).Contains("The live check of $tag could not complete (http): run it again later")) "The wrapper did not send an HTTP refusal to a rerun: $($rerun.StandardError)"
+    $rerunText = ConvertTo-Dlss5UnwrappedText ($rerun.StandardError + $rerun.StandardOutput)
+    Assert-Dlss5True ($rerun.ExitCode -ne 0 -and $rerun.StandardOutput.Contains('live check retry:') -and $rerunText.Contains("The live check of $tag could not complete (http): run it again later")) "The wrapper did not send an HTTP refusal to a rerun: $rerunText"
     # The engine reports a body read that ends early as disk. A missing body in the recorded responses produces the same category.
     $missingBody = Join-Path $folder 'missing-body-responses'
     Write-Dlss5RecordedRelease -Folder $missingBody -Package $script:ReleaseBytes
@@ -341,7 +352,8 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     $otherLatest = Join-Path $folder 'other-latest-responses'
     Write-Dlss5RecordedRelease -Folder $otherLatest -Package $script:ReleaseBytes
     $stopped = & $liveCheck ('v' + $successorPair) $overFailed $otherLatest
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)).Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $($stopped.StandardError)"
+    $stoppedText = ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stoppedText.Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $stoppedText"
 }
 
 Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {

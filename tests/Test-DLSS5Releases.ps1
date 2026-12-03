@@ -125,6 +125,14 @@ Invoke-Dlss5Case 'releases reader accepts the latest release and refuses each br
         'redirect with user information' = @{ Arguments = @{ PackageLocation = 'https://user@release-assets.githubusercontent.com/asset' }; Category = 'http'; Message = 'with user information in its target' }
         'redirect to another port' = @{ Arguments = @{ PackageLocation = 'https://release-assets.githubusercontent.com:8443/asset' }; Category = 'http'; Message = 'on port 8443, which is not the default HTTPS port' }
         'redirect to the other asset host' = @{ Arguments = @{ PackageLocation = 'https://objects.githubusercontent.com/github-production-release-asset/1/package' }; Category = ''; Message = '' }
+        'assets served without a redirect' = @{
+            Arguments = @{ Index = @{
+                ($script:ReleaseApi + '/releases/assets/11') = @{ status = 200; body = 'package.bin' }
+                ($script:ReleaseApi + '/releases/assets/12') = @{ status = 200; body = 'sum.bin' }
+            } }
+            Category = ''
+            Message = ''
+        }
         'latest release not JSON' = @{ Arguments = @{ Index = @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 200; body = 'not-json.json' } } }; Category = 'parse'; Message = 'The latest release response is not valid JSON.' }
         'latest release not UTF-8' = @{ Arguments = @{ Index = @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 200; body = 'not-utf8.json' } } }; Category = 'parse'; Message = 'The latest release response is not valid UTF-8.' }
         'latest release without assets' = @{ Arguments = @{ Index = @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 200; body = 'no-assets.json' } } }; Category = 'parse'; Message = 'The latest release response is malformed: Missing JSON array: assets' }

@@ -579,6 +579,8 @@ function New-Dlss5GitFixture {
     [void](Invoke-Dlss5Git -Repository $root init)
     [void](Invoke-Dlss5Git -Repository $root config user.name 'DLSS5 Tests')
     [void](Invoke-Dlss5Git -Repository $root config user.email 'a.stenlund@gmail.com')
+    # The cases compare the bytes Git stores and checks out, so the runner's own line-ending conversion must not apply.
+    [void](Invoke-Dlss5Git -Repository $root config core.autocrlf false)
     [IO.File]::WriteAllText((Join-Path $game 'base.txt'), "base`r`n", [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $root 'outside.txt'), "outside`r`n", [Text.UTF8Encoding]::new($false))
     New-Dlss5TargetExecutable $game

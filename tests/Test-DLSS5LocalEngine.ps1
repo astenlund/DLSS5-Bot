@@ -139,6 +139,7 @@ Invoke-Dlss5Case 'local engine adoption keeps the mission and writes only the lo
     $run = Invoke-Dlss5LocalAdoption -Store $fixture -CandidateBytes $localBytes
     Assert-Dlss5True ($run.Result -eq 0 -and $run.Out.Contains('adopted the local engine')) "The local engine was not adopted: $($run.Result) $($run.Out) $($run.Err)"
     Assert-Dlss5True (-not (Test-Path -LiteralPath $staged)) 'Adoption did not resume the interrupted stage write by discarding its proven command.'
+    Assert-Dlss5True (-not ($run.Out + $run.Err).Contains('Move-Item -LiteralPath')) "Adoption gave recovery commands for a stage write it resumed: $($run.Out) $($run.Err)"
     $adopted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Copy)) -Strict
     Assert-Dlss5True ($adopted.EngineSha256 -ceq $local.EngineSha256 -and $adopted.Mark -ceq 'local') 'The game copy does not run the adopted local engine.'
     Assert-Dlss5Equal (Get-PluriBotDisplayedPair $adopted) ($script:CandidatePair.Replace('-', "'-")) 'The adopted copy was not shown with a primed engine at its release''s pair.'
