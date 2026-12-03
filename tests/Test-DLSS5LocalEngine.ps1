@@ -1,5 +1,5 @@
 # Loaded by the release suite after the release cases: a local engine's adoption into a game copy, its trust, the published mission its
-# adoption records, and the Take or Keep a newer release meets on a copy running one.
+# adoption records, the worker of a copy running one that stages a successor, and the Take or Keep a newer release meets on such a copy.
 
 function Invoke-Dlss5CapturedConsole {
     param([Parameter(Mandatory=$true)][scriptblock]$Body)
@@ -169,7 +169,7 @@ Invoke-Dlss5Case 'local engine adoption keeps the mission and writes only the lo
     Assert-Dlss5True ((Test-Path -LiteralPath $staged -PathType Leaf) -and (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($staged)) -Right $unproven)) 'Adoption removed or changed the unproven staged command.'
     $readopted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Copy)) -Strict
     Assert-Dlss5True ($readopted.EngineSha256 -ceq (Get-PluriBotBootstrapIdentity -Bytes $second).EngineSha256 -and $readopted.State.ReleaseMissionHash -ceq $script:CandidateIdentity.MissionSha256 -and $readopted.State.OwnRelease -ceq $script:CandidatePair) 'A second adoption at the same release lost the recorded published mission or own release.'
-    # A candidate built with another mission gives the copy only its engine; the unedited copy keeps its own mission.
+    # A candidate built with a changed dlss5 mission gives the copy only its engine; the unedited copy keeps its own mission.
     $other = New-Dlss5LocalEngineStore -Name 'local-adopt-other-mission' -CopyBytes $script:CandidateBytes
     $otherMission = New-Dlss5LocalEngineBytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](66) }))
     Assert-Dlss5True ((Get-PluriBotBootstrapIdentity -Bytes $otherMission).MissionSha256 -cne $script:CandidateIdentity.MissionSha256) 'The candidate does not carry another mission.'

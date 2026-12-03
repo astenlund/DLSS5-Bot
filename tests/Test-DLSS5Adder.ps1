@@ -69,8 +69,9 @@ function Assert-Dlss5Throws {
 }
 
 function ConvertTo-Dlss5UnwrappedText {
-    # A child PowerShell's error view colors a refusal and wraps it at the console width, so a case that matches the refusal's reason
-    # removes the color codes and joins the wrapped lines first.
+    # A child PowerShell's error view colors a refusal and wraps it at the console width, so a case that matches the refusal's reason passes
+    # the output through this helper first. It removes the color codes, trims each line and a leading | from it, and joins every line of
+    # the input with a space, the lines of ordinary output included.
     param([AllowEmptyString()][string]$Text)
 
     $plain = $Text -replace ([string][char]27 + '[[][0-9;]*[A-Za-z]'), ''
@@ -1711,6 +1712,8 @@ public static class Dlss5AbandonedMutexFixture
         $reverse = Get-PluriBotTrustMap -Notes ([ordered]@{ 'engine_trust.3' = ('3' * 64); 'engine_trust.5' = ('5' * 64); 'mission_engines.dlss5' = '5'; 'mission_engines.hello-world' = '3' })
         $refused = Get-PluriBotEngineAdmission -Identity (& $identity 3 'dlss5' ('3' * 64)) -Trust $reverse
         Assert-Dlss5True ($refused.Action -ceq 'refuse' -and $refused.Reason -ceq $script:PluriBotOlderEngineMessage) "An engine only a hello-world package recorded lifted the DLSS refusal: $($refused.Action) $($refused.Reason)"
+        # Back on the first records, whose DLSS history holds version 3: the DLSS engine recorded there is trusted, and another engine at that
+        # version is refused.
         Assert-Dlss5Equal (Test-PluriBotEngineTrusted (& $identity 3 'dlss5' ('3' * 64)) $trust) $true 'An engine its own mission recorded was not trusted.'
         Assert-Dlss5Throws { Get-PluriBotEngineAdmission -Identity (& $identity 3 'dlss5' ('9' * 64)) -Trust $trust } ([IO.InvalidDataException]) 'A different engine at a recorded version was admitted.'
         # At startup the collision guard flags only a different engine, so a copy its history refuses reaches admission's older-engine remedy.

@@ -1,4 +1,6 @@
-# Loaded by the release suite after importing the candidate library: the composable package cases added in v50.
+# Loaded by the release suite after importing the candidate library: the package cases, which cover the package format and its identity,
+# engine admission and trust, the what's-changed box and the displayed pair, updates and their plans, launches, headless items and stages,
+# and the build and pin tools.
 if ($null -eq (Get-Command Get-PluriBotMissionTemplate -ErrorAction SilentlyContinue)) {
     $script:Failures.Add('FAIL package cases: the updater under test has no package support')
     return
@@ -239,7 +241,7 @@ function New-Dlss5PlainPackageBytes {
     return ,(New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $files)
 }
 
-# A trusted stage under the machine directory: the staged file, its metadata, and its whole-file entry in the machine notes.
+# A trusted stage under the machine directory: the staged file, its metadata, and its whole-file release record in the engine file.
 function Write-Dlss5StageFixture {
     param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][byte[]]$Bytes, [switch]$Untrusted, [int]$LegacyVersion = 0)
 
@@ -637,7 +639,8 @@ Invoke-Dlss5Case 'package a mission-only release updates an unedited copy whole-
     $text = & $box (Get-PluriBotBootstrapIdentity -Bytes $whole.Bytes -Strict)
     Assert-Dlss5True ($text.Contains('Updated from v' + $from + ' to v' + $to + '.') -and -not $text.Contains('Release notes for engine version')) "The box of a whole-file mission-only update is wrong: $text"
     Assert-Dlss5True ($text.Contains('Release notes for the dlss5 mission, mission version ' + $missionOnly.MissionVersion + ':') -and $text.Contains('    - A mission note for the update.')) "The box of a whole-file mission-only update did not show the mission's notes: $text"
-    # Absorb marks the copy as edited even when its published form stays the same, so the next release still replaces it whole-file.
+    # Absorb marks the copy as edited even when its published form stays the same. The next release still replaces the copy whole-file,
+    # because the engine decides that by the published hash, which still matches the release this machine records.
     $identical = New-Dlss5IsolatedLaunchFixture -Name 'package-absorb-identical' -NoReleaseRecord
     [IO.File]::WriteAllBytes($identical.Updater, $release.Bytes)
     Add-Dlss5StoreReleaseRecord -MachineDirectory $identical.MachineDirectory -PackagePath $identical.Updater
@@ -1666,8 +1669,9 @@ Invoke-Dlss5Case 'package first-use admission records the engine and the history
         'edited-own-release' = [pscustomobject]@{ Bytes = (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease $pair)); Mission = 'dlss5'; History = $true }
         'plain' = [pscustomobject]@{ Bytes = (New-Dlss5PlainPackageBytes); Mission = 'hello-world'; History = $true }
     }
-    # A store holding neither record admits on first use; one a stopped write left with only the engine record, or only the history entry,
-    # gets the missing record from the admission that finds it owed.
+    # A store holding neither record admits on first use. The engine writes the engine record and the history entry it is entitled to in one
+    # write, but other writers leave one without the other: an edited DLSS copy's first use records only the engine, and a local engine's
+    # copy records only the history entry. Such a store gets the missing record from the admission that finds it owed.
     foreach ($seed in @('empty', 'engine-only', 'history-only')) {
         foreach ($kind in $cases.Keys) {
             $case = $cases[$kind]
@@ -1724,7 +1728,8 @@ Invoke-Dlss5Case 'package a marked build writes trust only in a store with the t
             $script:PluriBotExecutingEngineSha256 = $localBuild.EngineSha256
             Write-PluriBotLocalEngineTrust $localBuild
             Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.LocalEngines[$localBuild.EngineSha256] ([int]$localBuild.Version) 'A local build did not write its local-engine record in a store without the marker.'
-            # As an update worker, a local build records a release it fetched and verified, which the dev build above was refused.
+            # A local build also records a release without the marker, as its update worker does for a release it fetched and verified, while
+            # the dev build above was refused. The case writes the record directly from local bytes.
             Write-PluriBotReleaseTrust $release
             Assert-Dlss5Equal (Read-PluriBotTrustState).Trust.Releases[(Get-PluriBotPairKey $release)] $release.PublishedSha256 'A local build did not record a fetched release in a store without the marker.'
             $script:PluriBotExecutingIdentity = $identity
@@ -1777,7 +1782,8 @@ Invoke-Dlss5Case 'package own release is set at the first content write and carr
         Assert-Dlss5Equal $kept.State.OwnRelease ([string]$script:LaterVersion + '-' + [string]$later.MissionVersion) 'An engine-only update did not record the release it applied.'
         $whole = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $script:CandidateIdentity -Chosen $later -Trust $trust)
         Assert-Dlss5Equal $whole.State.OwnRelease $null 'A whole-file update kept an own-release record.'
-        # A local draft edited before its genuine release arrived, so recorded without a DLSS release, is offered that release's mission.
+        # A local draft edited before any release reached it, so recorded without a verified own release, is offered the mission of a recorded
+        # release one mission version above its own pair.
         $draft = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -OwnRelease 'none'))
         $genuine = Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5ProjectVariantBytes @{ mission_version = ([int]$script:CandidateIdentity.MissionVersion + 1) })
         Write-Dlss5MachineTrustFixture -MachineDirectory (Get-PluriBotStorePath) -Whole @{ (Get-PluriBotPairKey $genuine) = $genuine.Sha256 } -History @{}

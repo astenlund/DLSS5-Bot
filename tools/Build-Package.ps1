@@ -16,8 +16,9 @@ $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $pin = Get-Content -LiteralPath (Join-Path $repository 'engine\pin.json') -Raw | ConvertFrom-Json
 $engine = Join-Path $OutputDirectory 'engine.cmd'
 $package = Join-Path $OutputDirectory 'DLSS5-Bot.cmd'
-# The output folder is prepared only after every refusal of the inputs, so such a refused build leaves the previous build's files as they
-# were; the checks of the assembled package below run after it, and a failure there leaves no complete build.
+# The output folder is prepared only after every refusal this script makes of its inputs, so such a refused build leaves the previous
+# build's files as they were. A refusal by the tree's join script or by the engine's assembly, which refuses a stray subfolder in
+# mission-dlss5/ for example, comes after it, as do the checks of the assembled package below, and each leaves no complete build.
 $prepareOutput = {
     $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
     foreach ($stale in @($package, ($package + '.sha256'), (Join-Path $OutputDirectory 'build-record.json'))) { Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue }

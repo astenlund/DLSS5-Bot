@@ -1,6 +1,7 @@
-# Loaded by the release suite after the package cases: the release reader, the release order, the update channel and the stage writes.
-# The cases of the reader, the worker and the stage writes run against recorded API responses rather than the live API; the cases of the
-# staging decision and the update channel need no response.
+# Loaded by the release suite after the package cases: the release reader, the update worker, including the fresh-copy and unmarked-draft
+# cases that establish a copy's own release, the release order, the stage writes, the update channel and the live check. The cases of the
+# reader, the worker, the live check and the stage writes that fetch run against recorded API responses rather than the live API; the
+# startup case of the stage writes, the staging decision and the update channel need no response.
 $script:ReleaseApi = 'https://api.github.com/repos/astenlund/DLSS5-Bot'
 $script:ReleaseAssetHost = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/'
 
@@ -585,7 +586,7 @@ Invoke-Dlss5Case 'releases a startup resumes an interrupted stage write without 
     [IO.File]::WriteAllBytes($command, $next)
     $text = & $startup
     Assert-Dlss5True (-not (Test-Path -LiteralPath $command) -and -not $text.Contains('Move-Item -LiteralPath')) "The startup did not resume the interrupted stage write quietly: $text"
-    # A file it cannot prove is kept, and the startup gives the stage's reason before its recovery commands.
+    # A file it cannot prove is kept, and the startup reports the stage's reason and its recovery commands.
     [IO.File]::WriteAllText($command, "not a release`r`n")
     $text = & $startup
     Assert-Dlss5True ($text.Contains('The staged update cannot be used: The stage has a staged file but no metadata.') -and $text.Contains('Move-Item -LiteralPath')) "The startup did not report the blocked stage: $text"
