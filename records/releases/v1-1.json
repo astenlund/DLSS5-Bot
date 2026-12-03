@@ -25,6 +25,8 @@
     "post_review_checks": "pass",
     "workflow": "pass",
     "publication": "pass",
-    "readback": "pass"
+    "readback": "pass",
+    "install": "pass",
+    "live_check": "pass"
   }
 }
