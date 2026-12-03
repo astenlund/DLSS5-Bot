@@ -255,7 +255,7 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     # Without a passing readback recorded on this machine, nothing is installed or trusted.
     $before = & $listing 'fresh'
     $refused = & $install $stores['fresh'] $emptyBefore $tag $release
-    Assert-Dlss5True ($refused.ExitCode -ne 0 -and ($refused.StandardError + $refused.StandardOutput).Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $($refused.StandardError)"
+    Assert-Dlss5True ($refused.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($refused.StandardError + $refused.StandardOutput)).Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $($refused.StandardError)"
     Assert-Dlss5Equal (& $listing 'fresh') $before 'The refused install changed the store.'
     & $passReadback $tag $script:ReleaseIdentity.Sha256
     # An empty slot takes the release with its engine record, its DLSS history entry and its release record; running it again keeps it.
@@ -280,7 +280,7 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     [IO.File]::WriteAllBytes((& $slotOf 'unexpected'), $previous)
     $before = & $listing 'unexpected'
     $stopped = & $install $stores['unexpected'] $emptyBefore $tag $release
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and ($stopped.StandardError + $stopped.StandardOutput).Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $($stopped.StandardError)"
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and (ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)).Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $($stopped.StandardError)"
     Assert-Dlss5Equal (& $listing 'unexpected') $before 'The stopped install changed the store.'
     # A release whose live check failed stays installed with the trust its install wrote, and its successor's record names it in
     # canonical_before, so the successor installs over it and records itself beside it.

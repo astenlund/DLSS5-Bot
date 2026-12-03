@@ -1858,7 +1858,7 @@ Invoke-Dlss5Case 'package build refuses a release candidate its engine source do
     $output = Join-Path $script:ScratchRoot 'package-release-candidate-output'
     $build = {
         param([string[]]$Arguments)
-        $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Build-Package.ps1') -OutputDirectory $output @Arguments 2>&1 | Out-String)
+        $text = ConvertTo-Dlss5UnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Build-Package.ps1') -OutputDirectory $output @Arguments 2>&1 | Out-String)
 
         return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = $text }
     }
@@ -1931,7 +1931,7 @@ Invoke-Dlss5Case 'package pin update refuses a release whose tag names another e
     $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $before = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
     $tag = 'v' + ($script:CandidateVersion + 1)
-    $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) 2>&1 | Out-String)
+    $text = ConvertTo-Dlss5UnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) 2>&1 | Out-String)
     Assert-Dlss5True ($LASTEXITCODE -ne 0 -and $text.Contains("Release $tag carries engine version $($script:CandidateVersion), not the version its tag names.")) "The pin update did not refuse the tag for its version: $text"
     $after = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
     Assert-Dlss5Equal ($after -join ',') ($before -join ',') 'The refused pin update changed the vendored engine or its pin.'

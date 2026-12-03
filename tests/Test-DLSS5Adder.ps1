@@ -68,6 +68,16 @@ function Assert-Dlss5Throws {
     throw "$Message No exception was thrown."
 }
 
+function ConvertTo-Dlss5UnwrappedText {
+    # A child PowerShell's error view colors a refusal and wraps it at the console width, so a case that matches the refusal's reason
+    # removes the color codes and joins the wrapped lines first.
+    param([AllowEmptyString()][string]$Text)
+
+    $plain = $Text -replace ([string][char]27 + '[[][0-9;]*[A-Za-z]'), ''
+
+    return (($plain -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' ')
+}
+
 function Invoke-Dlss5Case {
     param(
         [string]$Name,
