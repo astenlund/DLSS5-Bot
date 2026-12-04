@@ -452,6 +452,10 @@ Invoke-Dlss5Case 'publication draft step creates a draft only when the listing s
     $uploads = @(& $writes $completed)
     Assert-Dlss5True ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded DLSS5-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
     Assert-Dlss5True ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('DLSS5-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
+    # A failed upload of the missing file stops the run before the draft's assets are read.
+    $unuploaded = & $run (@((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = @('DLSS5-Bot.cmd') })), @{ match = '^release upload '; exit = 1 }) + $succeed)
+    Assert-Dlss5True ($unuploaded.ExitCode -ne 0 -and $unuploaded.Text.Contains("Uploading DLSS5-Bot.cmd.sha256 to the draft $tag failed.")) "The rerun did not stop over a failed upload: $($unuploaded.Text)"
+    Assert-Dlss5Equal (@($unuploaded.Calls | Where-Object { $_ -match '^release (create|download) ' }) -join ' | ') '' 'The rerun went on after a failed upload.'
     # A draft holding another package stops with the advice to remove it.
     $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = @{ 'DLSS5-Bot.cmd' = $other; 'DLSS5-Bot.cmd.sha256' = $built['DLSS5-Bot.cmd.sha256'] } })
     Assert-Dlss5True ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another DLSS5-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another package: $($foreign.Text)"
