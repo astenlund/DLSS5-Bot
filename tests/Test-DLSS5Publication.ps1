@@ -48,6 +48,54 @@ function Get-Dlss5PublicationOutcome {
     return @(Get-Dlss5PublicationRefusals -Tag $Tag -Candidate $Candidate -Record $record -Pin $Pin -Releases $Releases -Records $Records -EngineReleases $EngineReleases)
 }
 
+function New-Dlss5ReleaseToolsFixture {
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][byte[]]$Package, [int]$Engine = 1, [int]$Mission = 1, [string]$EngineSha256 = ('e' * 64), [string]$MissionSha256 = ('a' * 64))
+
+    # A copy of the release tools in a folder laid out as this repository, with the engine pin, a release record that names the package as
+    # the reviewed candidate, the package and its checksum file in build\, and tests\Stub-DLSS5Gh.ps1 as gh first on the child's PATH, so a
+    # case runs a tool as a workflow does without reaching GitHub through Invoke-Dlss5ReleaseTool.
+    $root = Join-Path $script:ScratchRoot $Name
+    $stub = Join-Path $root 'stub'
+    $build = Join-Path $root 'build'
+    $null = New-Item -ItemType Directory -Force (Join-Path $root 'records\releases'), (Join-Path $root 'engine'), $build, $stub
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\tools') -Destination $root -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\engine\pin.json') -Destination (Join-Path $root 'engine\pin.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Stub-DLSS5Gh.ps1') -Destination (Join-Path $stub 'gh.ps1')
+    $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Package))
+    $candidate = New-Dlss5PublicationCandidate -Engine $Engine -Mission $Mission -Sha256 $sha256 -EngineSha256 $EngineSha256 -MissionSha256 $MissionSha256
+    $tag = 'v' + $Engine + '-' + $Mission
+    [IO.File]::WriteAllText((Join-Path $root ('records\releases\' + $tag + '.json')), (New-Dlss5ReleaseRecordText -Candidate $candidate), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllBytes((Join-Path $build 'DLSS5-Bot.cmd'), $Package)
+    [IO.File]::WriteAllText((Join-Path $build 'DLSS5-Bot.cmd.sha256'), $sha256 + '  DLSS5-Bot.cmd' + "`r`n", [Text.ASCIIEncoding]::new())
+
+    return [pscustomobject]@{ Root = $root; Stub = $stub; Build = $build; Tag = $tag; Sha256 = $sha256 }
+}
+
+function Invoke-Dlss5ReleaseTool {
+    param([Parameter(Mandatory)]$Fixture, [Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Arguments, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rules)
+
+    # Runs the fixture's copy of a tool against a plan of the stub's answers and returns its exit code, its unwrapped output and the gh calls
+    # it made, each as its arguments joined with single spaces.
+    $plan = Join-Path $Fixture.Root ('plan-' + [Guid]::NewGuid().ToString('N') + '.json')
+    $log = $plan + '.log'
+    [IO.File]::WriteAllText($plan, (ConvertTo-Json -InputObject ([ordered]@{ log = $log; rules = @($Rules) }) -Depth 6), [Text.UTF8Encoding]::new($false))
+    $environment = @{ PATH = ($Fixture.Stub + ';' + $env:PATH); DLSS5_TEST_GH_PLAN = $plan }
+    $process = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', (Join-Path $Fixture.Root ('tools\' + $Tool))) + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Root -Environment $environment
+    $calls = if (Test-Path -LiteralPath $log) { @([IO.File]::ReadAllLines($log) | ForEach-Object { @($_ | ConvertFrom-Json) -join ' ' }) } else { @() }
+
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = (ConvertTo-Dlss5UnwrappedText ($process.StandardError + $process.StandardOutput)); Calls = $calls }
+}
+
+function New-Dlss5ReleaseListingAnswer {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Releases)
+
+    # The stub's answer to `gh api --paginate --slurp` over the release listing: one page holding the releases, each {tag, draft, assets}.
+    # With an array as its input object, -AsArray wraps the page in the outer array of pages.
+    $page = @($Releases | ForEach-Object { [ordered]@{ tag_name = $_.tag; draft = $_.draft; assets = @($_.assets | ForEach-Object { [ordered]@{ name = $_ } }) } })
+
+    return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
+}
+
 Invoke-Dlss5Case 'publication checks accept the first release and later pairs and refuse each broken rule with its own reason' {
     $engineOne = New-Dlss5PublicationCandidate
     $engines = @([pscustomobject]@{ tag = 'legacy-v67'; draft = $false; engine_sha256 = $null; readback = $null; superseded = $false }, [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = 'pass'; superseded = $false })
@@ -371,6 +419,48 @@ Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and 
     # The publish step reruns the checks on the draft's own asset before it publishes.
     $draft = & $read 'tools\Publish-Draft.ps1'
     Assert-Dlss5True ($draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -ge 0 -and $draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -lt $draft.IndexOf('--draft=false', [StringComparison]::Ordinal)) 'The publish step does not rerun the checks before it publishes.'
+}
+
+Invoke-Dlss5Case 'publication draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' {
+    # Each run is the release workflow's draft step, first or rerun, with the stub answering the release listing in the state the row names.
+    $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-draft-step' -Package $script:PackageUtf8.GetBytes("draft step package`r`n")
+    $tag = $fixture.Tag
+    $other = Join-Path $fixture.Root 'other.cmd'
+    [IO.File]::WriteAllBytes($other, $script:PackageUtf8.GetBytes("another build`r`n"))
+    $names = @('DLSS5-Bot.cmd', 'DLSS5-Bot.cmd.sha256')
+    $listing = '^api --paginate --slurp repos/astenlund/DLSS5-Bot/releases'
+    $listed = { param([object[]]$Releases) @{ match = $listing; stdout = (New-Dlss5ReleaseListingAnswer -Releases $Releases) } }
+    $built = @{ 'DLSS5-Bot.cmd' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd'); 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') }
+    $succeed = @(@{ match = '^release (create|upload) ' }, @{ match = '^release download '; files = $built })
+    $run = { param([object[]]$Rules) Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'New-DraftRelease.ps1' -Arguments @('-Tag', $tag, '-BuildDirectory', $fixture.Build) -Rules $Rules }
+    $writes = { param($Result) @($Result.Calls | Where-Object { $_ -match '^release (create|upload) ' }) }
+    # A listing that cannot be read is no evidence that the tag has no release, so the step creates nothing.
+    $unknown = & $run (@(@{ match = $listing; exit = 1 }) + $succeed)
+    Assert-Dlss5True ($unknown.ExitCode -ne 0 -and $unknown.Text.Contains("so whether $tag already has a draft is unknown; nothing was created")) "The draft step did not stop over an unreadable listing: $($unknown.Text)"
+    Assert-Dlss5Equal ((& $writes $unknown) -join ' | ') '' 'The draft step wrote to GitHub after an unreadable listing.'
+    # No release with the tag: the first run creates the draft with both files.
+    $first = & $run (@(& $listed @([pscustomobject]@{ tag = 'v0-9'; draft = $false; assets = $names })) + $succeed)
+    $created = @(& $writes $first)
+    Assert-Dlss5True ($first.ExitCode -eq 0 -and $first.Text.Contains("created the draft $tag")) "The draft step did not create the draft: $($first.Text)"
+    Assert-Dlss5True ($created.Count -eq 1 -and $created[0].StartsWith("release create $tag ", [StringComparison]::Ordinal) -and $created[0].Contains(' --draft --verify-tag ')) "The draft step did not create one draft: $($created -join ' | ')"
+    # A draft that holds both built files is kept as it is.
+    $kept = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })) + $succeed)
+    Assert-Dlss5True ($kept.ExitCode -eq 0 -and $kept.Text.Contains("the draft $tag holds this build")) "The rerun did not keep the complete draft: $($kept.Text)"
+    Assert-Dlss5Equal ((& $writes $kept) -join ' | ') '' 'The rerun wrote to a complete draft.'
+    # A draft whose checksum upload failed gets that file, and only that file, before the comparison.
+    $completed = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = @('DLSS5-Bot.cmd') })) + $succeed)
+    $uploads = @(& $writes $completed)
+    Assert-Dlss5True ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded DLSS5-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
+    Assert-Dlss5True ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('DLSS5-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
+    # A draft holding another package stops with the advice to remove it.
+    $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = @{ 'DLSS5-Bot.cmd' = $other; 'DLSS5-Bot.cmd.sha256' = $built['DLSS5-Bot.cmd.sha256'] } })
+    Assert-Dlss5True ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another DLSS5-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another package: $($foreign.Text)"
+    # Two releases with the tag, or a published one, stop before anything is read or written.
+    $twice = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names }, [pscustomobject]@{ tag = $tag; draft = $true; assets = @() })) + $succeed)
+    Assert-Dlss5True ($twice.ExitCode -ne 0 -and $twice.Text.Contains("2 releases carry the tag $tag")) "The rerun did not stop over two drafts: $($twice.Text)"
+    $published = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $false; assets = $names })) + $succeed)
+    Assert-Dlss5True ($published.ExitCode -ne 0 -and $published.Text.Contains("Release $tag is already published.")) "The rerun did not stop over a published release: $($published.Text)"
+    foreach ($result in @($twice, $published)) { Assert-Dlss5Equal (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
 }
 
 Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL user information and fails real addresses' {

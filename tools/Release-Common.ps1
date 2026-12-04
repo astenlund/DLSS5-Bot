@@ -310,7 +310,7 @@ function Read-Dlss5ReleaseListing {
     $listing = Invoke-Dlss5GitHubJson ('repos/' + $Repository + '/releases?per_page=100') -List
     if ($null -eq $listing) { return $null }
 
-    return ,@($listing | ForEach-Object { [pscustomobject]@{ tag = [string]$_.tag_name; draft = [bool]$_.draft } })
+    return ,@($listing | ForEach-Object { [pscustomobject]@{ tag = [string]$_.tag_name; draft = [bool]$_.draft; assets = @($_.assets | ForEach-Object { [string]$_.name }) } })
 }
 
 function Read-Dlss5EngineReleases {
