@@ -6,6 +6,8 @@
 # Nightshift run state is local to each machine.
 /.nightshift/runs/
 /.nightshift/setup/
+# Notes between this project and Pluri-Bot pass between clones on one machine.
+/.nightshift/inbox/
 # Mission files and payload dumps that --dump-payload or Explode would write at the repository root.
 /MISSION.md
 /PROJECT.json
