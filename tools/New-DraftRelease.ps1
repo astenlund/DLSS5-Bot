@@ -31,7 +31,7 @@ if (-not $existing[0].draft) { throw "Release $Tag is already published." }
 $names = @($script:Dlss5PackageName, ($script:Dlss5PackageName + '.sha256'))
 foreach ($name in $names) {
     if ($name -cin $existing[0].assets) { continue }
-    # Without --clobber, gh refuses to replace an asset that an overlapping run uploaded meanwhile, and the comparison below then decides.
+    # Without --clobber, gh never replaces an asset of the same name; if one appeared since the listing, the upload fails and the run stops.
     & gh release upload $Tag (Join-Path $BuildDirectory $name) --repo $script:Dlss5ReleaseRepository
     if ($LASTEXITCODE -ne 0) { throw "Uploading $name to the draft $Tag failed." }
     "uploaded $name to the draft $Tag"

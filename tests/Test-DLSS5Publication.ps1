@@ -1,6 +1,7 @@
 # Loaded by the release suite after the release cases: the release record, the publication checks the release and publish workflows run,
-# and the install of a published release as this machine's canonical copy. The publication checks run on fixtures of the release listings,
-# so no case reads GitHub.
+# the draft step, the publish step and the readback as the tools run them, and the install of a published release as this machine's
+# canonical copy. No case reads GitHub, because the publication checks run on fixtures of the release listings and the tool cases run
+# against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan.
 . (Join-Path $PSScriptRoot '..\tools\Release-Common.ps1')
 
 function New-Dlss5PublicationCandidate {
