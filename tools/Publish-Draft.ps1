@@ -1,11 +1,16 @@
-param([Parameter(Mandatory)][string]$Tag)
+param(
+    [Parameter(Mandatory)][string]$Tag,
+    # How often, and how far apart, the step reads GitHub's latest release after publishing before it fails the run.
+    [ValidateRange(1, 60)][int]$LatestAttempts = 6,
+    [ValidateRange(0, 60)][int]$LatestDelaySeconds = 10
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Run by the publish workflow, which the author starts through tools/Publish-Release.ps1 and which runs in one concurrency group, so no two
 # DLSS publication runs overlap: reruns the publication checks on the draft's own asset, then publishes the draft as the latest release
-# and confirms that GitHub now reports it as the latest. Of two candidates for the same successor, the second one's checks then find the
-# first one's pair published and refuse.
+# and confirms that GitHub now reports it as the latest, reading again for a short time when a read fails or still names the previous
+# release. Of two candidates for the same successor, the second one's checks then find the first one's pair published and refuse.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
@@ -27,6 +32,18 @@ try {
 finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
 & gh release edit $Tag --repo $script:Dlss5ReleaseRepository --draft=false --latest
 if ($LASTEXITCODE -ne 0) { throw "Publishing $Tag failed." }
-$latest = (& gh api ('repos/' + $script:Dlss5ReleaseRepository + '/releases/latest') --jq '.tag_name' | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $latest -cne $Tag) { throw "GitHub reports $latest as the latest release, not $Tag." }
+# GitHub can fail a read, or may still name the previous release right after the edit, so the step reads again for a while before it fails.
+$lastAnswer = $null
+for ($read = 1; ; $read++) {
+    $latest = (& gh api ('repos/' + $script:Dlss5ReleaseRepository + '/releases/latest') --jq '.tag_name' | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0) {
+        if ($latest -ceq $Tag) { break }
+        $lastAnswer = $latest
+    }
+    if ($read -ge $LatestAttempts) {
+        if ($null -ne $lastAnswer) { throw "GitHub's last answer named $lastAnswer as the latest release, not $Tag, after $read reads. $Tag itself is published." }
+        throw "GitHub's latest release could not be read in any of $read reads. $Tag itself is published."
+    }
+    Start-Sleep -Seconds $LatestDelaySeconds
+}
 "published $Tag as the latest release, sha256 $($record.package_sha256)"

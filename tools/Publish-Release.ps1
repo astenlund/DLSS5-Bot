@@ -3,12 +3,26 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # After approval, start the publish workflow for this tag and watch the run GitHub returns. Then check the published release and its
-# assets. A retry reads back a release that GitHub already published. It keeps any matching local readback files.
+# assets. A retry reads back a release that GitHub already published. It keeps any matching local readback files, the run and workflow
+# outcome recorded for the tag when it starts no run of its own, and a passing readback recorded for the reviewed package when GitHub does
+# not answer. A GitHub answer that contradicts the release still records a failed readback.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
 $folder = Join-Path $RecordsRoot $Tag
 $readback = Join-Path $folder 'readback'
+$publication = Join-Path $folder 'publication.json'
+
+$earlier = $null
+if (Test-Path -LiteralPath $publication -PathType Leaf) {
+    try { $earlier = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -DateKind String -AsHashtable }
+    catch {
+        # A record that cannot be read holds nothing a retry can keep.
+        $earlier = $null
+    }
+    if ($earlier -isnot [hashtable] -or $earlier['tag'] -cne $Tag) { $earlier = $null }
+}
+$earlierPassed = $null -ne $earlier -and $earlier['readback'] -ceq 'pass' -and $earlier['package_sha256'] -ceq $record.package_sha256
 
 $viewRelease = {
     $text = & gh release view $Tag --repo $script:Dlss5ReleaseRepository --json isDraft,isPrerelease | Out-String
@@ -18,8 +32,8 @@ $viewRelease = {
 
     return $view
 }
-$runUrl = $null
-$workflow = 'not-started'
+$runUrl = if ($null -eq $earlier) { $null } else { $earlier['run'] }
+$workflow = if ($null -eq $earlier -or $null -eq $earlier['workflow']) { 'not-started' } else { $earlier['workflow'] }
 $view = & $viewRelease
 if ($view.isPrerelease) { throw "Release $Tag is a prerelease." }
 if ($view.isDraft) {
@@ -43,11 +57,14 @@ $download = Join-Path $folder ('.readback-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $download
 $outcome = [ordered]@{ tag = $Tag; run = $runUrl; workflow = $workflow; readback = 'fail'; latest = $null; package_sha256 = $null; checksum = $null }
 $checksumName = $script:Dlss5PackageName + '.sha256'
+# Set when a gh call fails, so GitHub gave no answer that could contradict an earlier passing readback.
+$unanswered = $false
 try {
     $outcome.latest = (& gh api ('repos/' + $script:Dlss5ReleaseRepository + '/releases/latest') --jq '.tag_name' | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $outcome.latest -cne $Tag) { throw "GitHub did not confirm $Tag as the latest release." }
+    if ($LASTEXITCODE -ne 0) { $unanswered = $true; throw "GitHub's latest release could not be read." }
+    if ($outcome.latest -cne $Tag) { throw "GitHub did not confirm $Tag as the latest release." }
     & gh release download $Tag --repo $script:Dlss5ReleaseRepository --dir $download --pattern $script:Dlss5PackageName --pattern $checksumName
-    if ($LASTEXITCODE -ne 0) { throw "The assets of $Tag could not be downloaded." }
+    if ($LASTEXITCODE -ne 0) { $unanswered = $true; throw "The assets of $Tag could not be downloaded." }
     $package = Join-Path $download $script:Dlss5PackageName
     $outcome.package_sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($package)))
     $outcome.checksum = (([IO.File]::ReadAllText((Join-Path $download $checksumName))).Trim() -split '\s+')[0]
@@ -67,9 +84,18 @@ try {
     }
     $outcome.readback = 'pass'
 }
+catch {
+    if ($unanswered -and $earlierPassed) { "readback inconclusive: kept the passing readback recorded for $Tag; retry once GitHub answers" }
+    throw
+}
 finally {
     try {
-        [IO.File]::WriteAllText((Join-Path $folder 'publication.json'), ($outcome | ConvertTo-Json) + "`r`n", [Text.UTF8Encoding]::new($false))
+        if (-not ($unanswered -and $earlierPassed)) {
+            # Written beside the record and moved into place, so an interrupted write leaves the earlier record whole.
+            $temporary = $publication + '.tmp'
+            [IO.File]::WriteAllText($temporary, ($outcome | ConvertTo-Json) + "`r`n", [Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($temporary, $publication, $true)
+        }
     }
     finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
 }
