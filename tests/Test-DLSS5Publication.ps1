@@ -372,3 +372,23 @@ Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and 
     $draft = & $read 'tools\Publish-Draft.ps1'
     Assert-Dlss5True ($draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -ge 0 -and $draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -lt $draft.IndexOf('--draft=false', [StringComparison]::Ordinal)) 'The publish step does not rerun the checks before it publishes.'
 }
+
+Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL user information and fails real addresses' {
+    $repository = Join-Path $script:ScratchRoot 'privacy-sweep'
+    $null = New-Item -ItemType Directory -Force $repository
+    $null = & git -C $repository init --quiet
+    Assert-Dlss5Equal $LASTEXITCODE 0 'Could not create the swept repository.'
+    $terms = Join-Path $script:ScratchRoot 'privacy-sweep-terms.txt'
+    [IO.File]::WriteAllText($terms, "unused-sweep-term`r`n", [Text.ASCIIEncoding]::new())
+    $sweep = { Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1'), '-TermsPath', $terms, '-Root', $repository) -InputLines @() -WorkingDirectory $repository }
+    # Fixture values that the sweep passes: addresses at reserved names, and the user name of a URL.
+    $fixtures = @('suite@example.invalid', 'someone@mail.example.com', 'tester@host.test', 'https://user@release-assets.githubusercontent.com/asset')
+    [IO.File]::WriteAllText((Join-Path $repository 'fixtures.txt'), ($fixtures -join "`r`n"), [Text.ASCIIEncoding]::new())
+    $passed = & $sweep
+    Assert-Dlss5True ($passed.ExitCode -eq 0 -and $passed.StandardOutput.Contains('swept 1 items: 0 hits, 0 exempt')) "The sweep did not pass the fixture addresses: $($passed.StandardOutput) $($passed.StandardError)"
+    # The source joins these addresses from parts, so the repository's own sweep does not find them here.
+    $real = @(('name' + '@' + 'mail.se'), ('someone' + '@' + 'notexample.com'), ('https://user:secret' + '@' + 'github.com/x'))
+    [IO.File]::WriteAllText((Join-Path $repository 'leak.txt'), ($real -join "`r`n"), [Text.ASCIIEncoding]::new())
+    $failed = & $sweep
+    Assert-Dlss5True ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
+}

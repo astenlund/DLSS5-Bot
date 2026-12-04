@@ -44,6 +44,20 @@ function Read-GitText([string[]]$Arguments) {
     return $output -join "`n"
 }
 
+# The sweep passes addresses at the names reserved for testing and documentation (RFC 2606 and RFC 6761), because they are fixture values.
+# This also passes a password in a URL whose host is such a name, as in http://user:secret@dev.localhost/. The sweep also passes a match
+# that starts directly after ://, which is the user name of a URL such as https://user@host/. A token in that position therefore passes
+# unless a token pattern above catches it. A password after the user name still fails the sweep at a host that is not a reserved name,
+# because its match starts after the colon, not after ://.
+function Test-FixtureAddress([Text.RegularExpressions.Match]$Match, [string]$Text) {
+    $domain = $Match.Value.Substring($Match.Value.IndexOf('@') + 1).ToLowerInvariant()
+    foreach ($reserved in @('example.com', 'example.net', 'example.org', 'example', 'invalid', 'test', 'localhost')) {
+        if ($domain -ceq $reserved -or $domain.EndsWith('.' + $reserved, [StringComparison]::Ordinal)) { return $true }
+    }
+
+    return $Match.Index -ge 3 -and $Text.Substring($Match.Index - 3, 3) -ceq '://'
+}
+
 # Each item is a label, the file path that .privacy-exempt keys on (empty for a commit message), and a block that reads its text.
 $items = [Collections.Generic.List[object]]::new()
 if ($Range.Length -gt 0) {
@@ -73,8 +87,7 @@ foreach ($item in $items) {
     foreach ($value in $allowed) { $text = [regex]::Replace($text, [regex]::Escape($value), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase) }
     foreach ($name in $patterns.Keys) {
         $matched = @([regex]::Matches($text, $patterns[$name]))
-        # Addresses at the reserved example domains are fixture values.
-        if ($name -ceq 'email address') { $matched = @($matched | Where-Object { $_.Value -notmatch '@example\.(com|org|net)$' }) }
+        if ($name -ceq 'email address') { $matched = @($matched | Where-Object { -not (Test-FixtureAddress $_ $text) }) }
         if ($matched.Count -eq 0) { continue }
         if ($item.Path.Length -gt 0 -and $exempt.ContainsKey($item.Path)) { $exemptHits += $matched.Count; "EXEMPT $($item.Label) ($name, $($matched.Count)): $($exempt[$item.Path])"; continue }
         $hits += $matched.Count
