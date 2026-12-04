@@ -463,6 +463,29 @@ Invoke-Dlss5Case 'publication draft step creates a draft only when the listing s
     foreach ($result in @($twice, $published)) { Assert-Dlss5Equal (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
 }
 
+Invoke-Dlss5Case 'publication publish step never publishes a draft whose publication checks refuse' {
+    # The publish workflow's step on a draft holding the reviewed package, with the real publication checks, which refuse because the stub
+    # cannot list the releases; then with the checks replaced by a passing stand-in, to show that the same fixture otherwise publishes.
+    $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-publish-step' -Package $script:ReleaseBytes -Engine ([int]$script:ReleaseIdentity.Version) -Mission ([int]$script:ReleaseIdentity.MissionVersion) -EngineSha256 $script:ReleaseIdentity.EngineSha256 -MissionSha256 $script:ReleaseIdentity.MissionSha256
+    $tag = $fixture.Tag
+    $draft = @(
+        @{ match = "^release view $tag "; stdout = '{"isDraft":true}' }
+        @{ match = "^release download $tag "; files = @{ 'DLSS5-Bot.cmd' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd'); 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') } }
+        @{ match = '^api --paginate --slurp '; exit = 1 }
+        @{ match = "^release edit $tag " }
+        @{ match = '^api repos/astenlund/DLSS5-Bot/releases/latest '; stdout = $tag }
+    )
+    $edits = { param($Result) @($Result.Calls | Where-Object { $_.StartsWith('release edit ', [StringComparison]::Ordinal) }) }
+    $refused = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments @('-Tag', $tag) -Rules $draft
+    Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refused.Text.Contains("REFUSED DLSS5-Bot's release listing could not be read.") -and $refused.Text.Contains("The publication checks refused $tag.")) "The publish step did not stop when the checks refused for the unreadable listing: $($refused.Text)"
+    Assert-Dlss5Equal ((& $edits $refused) -join ' | ') '' 'The publish step published a draft whose checks refused.'
+    [IO.File]::WriteAllText((Join-Path $fixture.Root 'tools\Test-Publication.ps1'), "'PUBLICATION CHECKS PASSED (stand-in)'`r`nexit 0`r`n", [Text.ASCIIEncoding]::new())
+    $published = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments @('-Tag', $tag) -Rules $draft
+    $edited = @(& $edits $published)
+    Assert-Dlss5True ($published.ExitCode -eq 0 -and $published.Text.Contains("published $tag as the latest release")) "The publish step did not publish after passing checks: $($published.Text)"
+    Assert-Dlss5True ($edited.Count -eq 1 -and $edited[0].Contains('--draft=false --latest')) "The publish step did not publish the draft once: $($edited -join ' | ')"
+}
+
 Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL user information and fails real addresses' {
     $repository = Join-Path $script:ScratchRoot 'privacy-sweep'
     $null = New-Item -ItemType Directory -Force $repository
