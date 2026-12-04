@@ -33,17 +33,23 @@ finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction Silent
 & gh release edit $Tag --repo $script:Dlss5ReleaseRepository --draft=false --latest
 if ($LASTEXITCODE -ne 0) { throw "Publishing $Tag failed." }
 # GitHub can fail a read, or may still name the previous release right after the edit, so the step reads again for a while before it fails.
+# The log names each read that did not confirm the release, and the success line says how many reads it took and how long after the edit,
+# so the publish run records how long the answer took to settle.
+$sincePublished = [Diagnostics.Stopwatch]::StartNew()
 $lastAnswer = $null
 for ($read = 1; ; $read++) {
     $latest = (& gh api ('repos/' + $script:Dlss5ReleaseRepository + '/releases/latest') --jq '.tag_name' | Out-String).Trim()
+    $seconds = $sincePublished.Elapsed.TotalSeconds.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
     if ($LASTEXITCODE -eq 0) {
         if ($latest -ceq $Tag) { break }
         $lastAnswer = $latest
+        "read ${read} at $seconds s: GitHub named $latest as the latest release"
     }
+    else { "read ${read} at $seconds s: GitHub's latest release could not be read" }
     if ($read -ge $LatestAttempts) {
         if ($null -ne $lastAnswer) { throw "GitHub's last answer named $lastAnswer as the latest release, not $Tag, after $read reads. $Tag itself is published." }
         throw "GitHub's latest release could not be read in any of $read reads. $Tag itself is published."
     }
     Start-Sleep -Seconds $LatestDelaySeconds
 }
-"published $Tag as the latest release, sha256 $($record.package_sha256)"
+"published $Tag as the latest release, sha256 $($record.package_sha256), confirmed by read $read at $seconds s after publishing"

@@ -1,17 +1,82 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'))
+param(
+    [Parameter(Mandatory)][string]$Tag,
+    [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'),
+    # Where, and how long, the readback's anonymous read of the latest release asks, as the engine's reader asks GitHub's API.
+    [string]$AnonymousApiRoot = 'https://api.github.com',
+    [ValidateRange(1, 60)][int]$AnonymousTimeoutSeconds = 15
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # After approval, start the publish workflow for this tag and watch the run GitHub returns. Then check the published release and its
 # assets. A retry reads back a release that GitHub already published. It keeps any matching local readback files, the run and workflow
 # outcome recorded for the tag when it starts no run of its own, and a passing readback recorded for the reviewed package when GitHub does
-# not answer. A GitHub answer that contradicts the release still records a failed readback.
+# not answer. A GitHub answer that contradicts the release still records a failed readback. Each readback also appends what an anonymous
+# reader of the latest release saw to anonymous-latest.jsonl beside the record, as evidence of how GitHub's answer settles.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
 $folder = Join-Path $RecordsRoot $Tag
 $readback = Join-Path $folder 'readback'
 $publication = Join-Path $folder 'publication.json'
+$anonymousLog = Join-Path $folder 'anonymous-latest.jsonl'
+
+function Read-Dlss5AnonymousLatest {
+    param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][int]$TimeoutSeconds, [Parameter(Mandatory)][int]$EngineVersion)
+
+    # One read of the latest release without credentials, with the headers and redirect rule of the engine's reader, which the live check
+    # and every installed copy use. It names only the release the answer names: {tag}, {http_status} or {failure} of timeout, no-response
+    # or unparsable.
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    try {
+        $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Url)
+        $request.Headers.Add('Accept', 'application/vnd.github+json')
+        $request.Headers.Add('X-GitHub-Api-Version', '2022-11-28')
+        $request.Headers.Add('User-Agent', 'Pluri-Bot/' + $EngineVersion)
+        try {
+            $response = $client.Send($request)
+            $status = [int]$response.StatusCode
+            $body = if ($status -eq 200) { $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() } else { $null }
+        }
+        catch {
+            $timedOut = $false
+            for ($exception = $_.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+                if ($exception -is [TimeoutException] -or $exception -is [OperationCanceledException]) { $timedOut = $true }
+            }
+
+            return [ordered]@{ failure = $(if ($timedOut) { 'timeout' } else { 'no-response' }) }
+        }
+        if ($status -ne 200) { return [ordered]@{ http_status = $status } }
+        try { $answer = $body | ConvertFrom-Json -AsHashtable -DateKind String }
+        catch {
+            # A body that is not JSON names no release.
+            $answer = $null
+        }
+        if ($answer -isnot [hashtable] -or $answer['tag_name'] -isnot [string]) { return [ordered]@{ failure = 'unparsable' } }
+
+        return [ordered]@{ tag = $answer['tag_name'] }
+    }
+    finally { $client.Dispose() }
+}
+
+function Add-Dlss5AnonymousLatestSample {
+    param([Parameter(Mandatory)][string]$Log, [Parameter(Mandatory)][string]$ApiRoot, [Parameter(Mandatory)][int]$TimeoutSeconds, [Parameter(Mandatory)][int]$EngineVersion)
+
+    # Appends one anonymous read to the release's log, so every readback, a retry included, adds its sample and none replaces an earlier one.
+    # The sample is evidence only: neither the read nor its record changes the readback's outcome.
+    try {
+        $sample = [ordered]@{ time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture) }
+        $url = $ApiRoot.TrimEnd('/') + '/repos/' + $script:Dlss5ReleaseRepository + '/releases/latest'
+        $result = Read-Dlss5AnonymousLatest -Url $url -TimeoutSeconds $TimeoutSeconds -EngineVersion $EngineVersion
+        foreach ($name in $result.Keys) { $sample[$name] = $result[$name] }
+        [IO.File]::AppendAllText($Log, (ConvertTo-Json -InputObject $sample -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
+        "anonymous latest read: $(@($result.Values)[0])"
+    }
+    catch { "anonymous latest read not recorded: $($_.Exception.Message)" }
+}
 
 $earlier = $null
 if (Test-Path -LiteralPath $publication -PathType Leaf) {
@@ -53,6 +118,8 @@ if ($view.isDraft) {
 if ($view.isDraft -or $view.isPrerelease) { throw "Release $Tag is still a draft or a prerelease. Readback requires a published release." }
 
 $null = New-Item -ItemType Directory -Force -Path $folder
+# Before the authenticated check, so a readback that check fails still records what an anonymous reader saw.
+Add-Dlss5AnonymousLatestSample -Log $anonymousLog -ApiRoot $AnonymousApiRoot -TimeoutSeconds $AnonymousTimeoutSeconds -EngineVersion $record.engine_version
 $download = Join-Path $folder ('.readback-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $download
 $outcome = [ordered]@{ tag = $Tag; run = $runUrl; workflow = $workflow; readback = 'fail'; latest = $null; package_sha256 = $null; checksum = $null }

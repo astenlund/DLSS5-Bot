@@ -1,7 +1,7 @@
 # Loaded by the release suite after the release cases: the release record, the publication checks the release and publish workflows run,
 # the draft step, the publish step and the readback as the tools run them, and the install of a published release as this machine's
 # canonical copy. No case reads GitHub, because the publication checks run on fixtures of the release listings and the tool cases run
-# against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan.
+# against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the readback's anonymous read sent to a local endpoint.
 . (Join-Path $PSScriptRoot '..\tools\Release-Common.ps1')
 
 function New-Dlss5PublicationCandidate {
@@ -85,6 +85,76 @@ function Invoke-Dlss5ReleaseTool {
     $calls = if (Test-Path -LiteralPath $log) { @([IO.File]::ReadAllLines($log) | ForEach-Object { @($_ | ConvertFrom-Json) -join ' ' }) } else { @() }
 
     return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = (ConvertTo-Dlss5UnwrappedText ($process.StandardError + $process.StandardOutput)); Calls = $calls }
+}
+
+function Start-Dlss5LatestEndpoint {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers)
+
+    # A local HTTP endpoint that stands in for GitHub's API in the readback's anonymous read, so no case reads GitHub. Each connection takes
+    # the next answer: @{status; body} is sent as the response, and @{hang = $true} reads the request and never answers. The job's output is
+    # the head of each request it read, its lines joined with LF, so a case can check what the read sent.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $job = Start-ThreadJob -ArgumentList $listener, $Answers -ScriptBlock {
+        param($Listener, $Answers)
+        $held = [Collections.Generic.List[object]]::new()
+        try {
+            foreach ($answer in $Answers) {
+                $client = $Listener.AcceptTcpClient()
+                $stream = $client.GetStream()
+                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII, $false, 1024, $true)
+                $head = [Collections.Generic.List[string]]::new()
+                for ($line = $reader.ReadLine(); -not [string]::IsNullOrEmpty($line); $line = $reader.ReadLine()) { $head.Add($line) }
+                $head -join "`n"
+                if ($answer['hang']) {
+                    $held.Add($client)
+                    continue
+                }
+                $body = [Text.Encoding]::UTF8.GetBytes([string]$answer['body'])
+                $response = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer['status']) Answer`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+                $stream.Write($response, 0, $response.Length)
+                $stream.Write($body, 0, $body.Length)
+                $client.Close()
+            }
+        }
+        catch {
+            # Stopping the listener ends a wait for a connection that never came.
+        }
+        finally { foreach ($client in $held) { $client.Close() } }
+    }
+
+    return [pscustomobject]@{ Root = ('http://127.0.0.1:' + $listener.LocalEndpoint.Port); Listener = $listener; Job = $job }
+}
+
+function Stop-Dlss5LatestEndpoint {
+    param([Parameter(Mandatory)]$Endpoint)
+
+    # Stops the endpoint and returns the head of each request it read.
+    $Endpoint.Listener.Stop()
+    $null = Wait-Job -Job $Endpoint.Job -Timeout 30
+    $requests = @(Receive-Job -Job $Endpoint.Job)
+    Remove-Job -Job $Endpoint.Job -Force
+
+    return , $requests
+}
+
+function Get-Dlss5ClosedLoopbackRoot {
+    # A loopback address that nothing listens on: a port the system handed out and that its listener gave back.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+
+    return 'http://127.0.0.1:' + $port
+}
+
+function Read-Dlss5AnonymousSamples {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # The lines the readback appended to anonymous-latest.jsonl, each as a hashtable with its time kept as text, or none when it is absent.
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return , @() }
+
+    return , @([IO.File]::ReadAllLines($Path) | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable -DateKind String })
 }
 
 function New-Dlss5ReleaseListingAnswer {
@@ -502,62 +572,132 @@ Invoke-Dlss5Case 'publication readback retry keeps a passing record unless GitHu
     $published = @{ match = "^release view $tag "; stdout = '{"isDraft":false,"isPrerelease":false}' }
     $latest = { param([string]$Answer) @{ match = '^api repos/astenlund/DLSS5-Bot/releases/latest '; stdout = $Answer } }
     $assets = @{ match = "^release download $tag "; files = @{ 'DLSS5-Bot.cmd' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd'); 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') } }
-    $run = { param([object[]]$Rules) Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Release.ps1' -Arguments @('-Tag', $tag, '-RecordsRoot', $records) -Rules $Rules }
+    # Every run of the case makes one anonymous read, which the local endpoint answers with this release.
+    $endpoint = Start-Dlss5LatestEndpoint -Answers @(1..7 | ForEach-Object { @{ status = 200; body = ('{"tag_name":"' + $tag + '"}') } })
+    $samples = { (Read-Dlss5AnonymousSamples -Path (Join-Path $records ($tag + '\anonymous-latest.jsonl'))).Count }
+    $run = { param([object[]]$Rules) Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Release.ps1' -Arguments @('-Tag', $tag, '-RecordsRoot', $records, '-AnonymousApiRoot', $endpoint.Root) -Rules $Rules }
     $recorded = { [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable -DateKind String }
-    # The first run dispatches the publish workflow on the draft, watches it and reads the published release back.
-    $first = & $run @(
-        @{ match = "^release view $tag "; times = 1; stdout = '{"isDraft":true,"isPrerelease":false}' }
-        $published
-        @{ match = '^api repos/astenlund/DLSS5-Bot/actions/workflows/publish.yml/dispatches -X POST '; stdout = ('{"workflow_run_id":4242,"html_url":"' + $runUrl + '"}') }
-        @{ match = '^run watch 4242 ' }
-        (& $latest $tag)
-        $assets
-    )
-    $passed = & $recorded
-    Assert-Dlss5True ($first.ExitCode -eq 0 -and $passed['readback'] -ceq 'pass' -and $passed['run'] -ceq $runUrl -and $passed['workflow'] -ceq 'pass') "The first run did not record a passing readback of its run: $($first.Text)"
-    $passedBytes = [IO.File]::ReadAllBytes($publication)
-    # A retry that GitHub does not answer, at the latest-release read or at the download, leaves the passing record as it was.
-    $rows = @(
-        , @('latest', @($published, @{ match = '^api repos/astenlund/DLSS5-Bot/releases/latest '; exit = 1 }, $assets))
-        , @('download', @($published, (& $latest $tag), @{ match = "^release download $tag "; exit = 1 }))
-    )
-    foreach ($row in $rows) {
-        if ($row.Count -ne 2) { throw 'A retry row does not hold a name and its rules.' }
-        $retry = & $run $row[1]
-        Assert-Dlss5True ($retry.ExitCode -ne 0 -and $retry.Text.Contains("readback inconclusive: kept the passing readback recorded for $tag")) "The retry with an unanswered $($row[0]) did not keep the passing record: $($retry.Text)"
-        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($publication)) -Right $passedBytes) "The retry with an unanswered $($row[0]) changed the passing record."
-    }
-    # Bytes that differ from the reviewed package, published or already read back, contradict the passing record, so each retry starts
-    # from that record and turns it into a failed readback that keeps the run.
-    $other = Join-Path $fixture.Root 'other.cmd'
-    [IO.File]::WriteAllBytes($other, $script:PackageUtf8.GetBytes("another build`r`n"))
-    $localPackage = Join-Path $records ($tag + '\readback\DLSS5-Bot.cmd')
-    $readBack = [IO.File]::ReadAllBytes($localPackage)
-    $rows = @(
-        , @('published package', @($published, (& $latest $tag), @{ match = "^release download $tag "; files = @{ 'DLSS5-Bot.cmd' = $other; 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') } }), 'differs from the reviewed candidate', $null)
-        , @('local readback', @($published, (& $latest $tag), $assets), 'holds different bytes', $other)
-    )
-    foreach ($row in $rows) {
-        if ($row.Count -ne 4) { throw 'A contradiction row does not hold a name, its rules, its reason and its local readback.' }
+    try {
+        # The first run dispatches the publish workflow on the draft, watches it and reads the published release back.
+        $first = & $run @(
+            @{ match = "^release view $tag "; times = 1; stdout = '{"isDraft":true,"isPrerelease":false}' }
+            $published
+            @{ match = '^api repos/astenlund/DLSS5-Bot/actions/workflows/publish.yml/dispatches -X POST '; stdout = ('{"workflow_run_id":4242,"html_url":"' + $runUrl + '"}') }
+            @{ match = '^run watch 4242 ' }
+            (& $latest $tag)
+            $assets
+        )
+        $passed = & $recorded
+        Assert-Dlss5True ($first.ExitCode -eq 0 -and $passed['readback'] -ceq 'pass' -and $passed['run'] -ceq $runUrl -and $passed['workflow'] -ceq 'pass') "The first run did not record a passing readback of its run: $($first.Text)"
+        $passedBytes = [IO.File]::ReadAllBytes($publication)
+        # A retry that GitHub does not answer, at the latest-release read or at the download, leaves the passing record as it was.
+        $rows = @(
+            , @('latest', @($published, @{ match = '^api repos/astenlund/DLSS5-Bot/releases/latest '; exit = 1 }, $assets))
+            , @('download', @($published, (& $latest $tag), @{ match = "^release download $tag "; exit = 1 }))
+        )
+        foreach ($row in $rows) {
+            if ($row.Count -ne 2) { throw 'A retry row does not hold a name and its rules.' }
+            $before = & $samples
+            $retry = & $run $row[1]
+            Assert-Dlss5True ($retry.ExitCode -ne 0 -and $retry.Text.Contains("readback inconclusive: kept the passing readback recorded for $tag")) "The retry with an unanswered $($row[0]) did not keep the passing record: $($retry.Text)"
+            Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($publication)) -Right $passedBytes) "The retry with an unanswered $($row[0]) changed the passing record."
+            # The kept record does not keep the retry's anonymous read from its own log.
+            Assert-Dlss5Equal (& $samples) ($before + 1) "The retry with an unanswered $($row[0]) did not append its anonymous read."
+        }
+        # Bytes that differ from the reviewed package, published or already read back, contradict the passing record, so each retry starts
+        # from that record and turns it into a failed readback that keeps the run.
+        $other = Join-Path $fixture.Root 'other.cmd'
+        [IO.File]::WriteAllBytes($other, $script:PackageUtf8.GetBytes("another build`r`n"))
+        $localPackage = Join-Path $records ($tag + '\readback\DLSS5-Bot.cmd')
+        $readBack = [IO.File]::ReadAllBytes($localPackage)
+        $rows = @(
+            , @('published package', @($published, (& $latest $tag), @{ match = "^release download $tag "; files = @{ 'DLSS5-Bot.cmd' = $other; 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') } }), 'differs from the reviewed candidate', $null)
+            , @('local readback', @($published, (& $latest $tag), $assets), 'holds different bytes', $other)
+        )
+        foreach ($row in $rows) {
+            if ($row.Count -ne 4) { throw 'A contradiction row does not hold a name, its rules, its reason and its local readback.' }
+            [IO.File]::WriteAllBytes($publication, $passedBytes)
+            if ($null -ne $row[3]) { [IO.File]::Copy($row[3], $localPackage, $true) }
+            $stopped = & $run $row[1]
+            $record = & $recorded
+            [IO.File]::WriteAllBytes($localPackage, $readBack)
+            Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[2])) "The retry did not stop over the differing $($row[0]): $($stopped.Text)"
+            Assert-Dlss5True ($record['readback'] -ceq 'fail' -and $record['run'] -ceq $runUrl -and $record['workflow'] -ceq 'pass') "The retry over the differing $($row[0]) did not record a failed readback beside the earlier run: $(ConvertTo-Json $record -Compress)"
+        }
         [IO.File]::WriteAllBytes($publication, $passedBytes)
-        if ($null -ne $row[3]) { [IO.File]::Copy($row[3], $localPackage, $true) }
-        $stopped = & $run $row[1]
-        $record = & $recorded
-        [IO.File]::WriteAllBytes($localPackage, $readBack)
-        Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[2])) "The retry did not stop over the differing $($row[0]): $($stopped.Text)"
-        Assert-Dlss5True ($record['readback'] -ceq 'fail' -and $record['run'] -ceq $runUrl -and $record['workflow'] -ceq 'pass') "The retry over the differing $($row[0]) did not record a failed readback beside the earlier run: $(ConvertTo-Json $record -Compress)"
+        # An answer that names another latest release contradicts the readback, so the record fails, and it keeps the run it did not start.
+        $contradicted = & $run @($published, (& $latest 'v9-9'), $assets)
+        $failed = & $recorded
+        Assert-Dlss5True ($contradicted.ExitCode -ne 0 -and $contradicted.Text.Contains("GitHub did not confirm $tag as the latest release.")) "The retry did not stop over another latest release: $($contradicted.Text)"
+        Assert-Dlss5True ($failed['readback'] -ceq 'fail' -and $failed['latest'] -ceq 'v9-9' -and $failed['run'] -ceq $runUrl -and $failed['workflow'] -ceq 'pass') "The contradicted retry did not record a failed readback beside the earlier run: $(ConvertTo-Json $failed -Compress)"
+        # A later retry that passes still names the run that published the release.
+        $recovered = & $run @($published, (& $latest $tag), $assets)
+        $again = & $recorded
+        Assert-Dlss5True ($recovered.ExitCode -eq 0 -and $again['readback'] -ceq 'pass' -and $again['run'] -ceq $runUrl -and $again['workflow'] -ceq 'pass') "The passing retry lost the run that published the release: $(ConvertTo-Json $again -Compress)"
+        Assert-Dlss5Equal (@($recovered.Calls | Where-Object { $_ -match '/dispatches |^run watch ' }) -join ' | ') '' 'A retry on the published release started a run.'
     }
-    [IO.File]::WriteAllBytes($publication, $passedBytes)
-    # An answer that names another latest release contradicts the readback, so the record fails, and it keeps the run it did not start.
-    $contradicted = & $run @($published, (& $latest 'v9-9'), $assets)
-    $failed = & $recorded
-    Assert-Dlss5True ($contradicted.ExitCode -ne 0 -and $contradicted.Text.Contains("GitHub did not confirm $tag as the latest release.")) "The retry did not stop over another latest release: $($contradicted.Text)"
-    Assert-Dlss5True ($failed['readback'] -ceq 'fail' -and $failed['latest'] -ceq 'v9-9' -and $failed['run'] -ceq $runUrl -and $failed['workflow'] -ceq 'pass') "The contradicted retry did not record a failed readback beside the earlier run: $(ConvertTo-Json $failed -Compress)"
-    # A later retry that passes still names the run that published the release.
-    $recovered = & $run @($published, (& $latest $tag), $assets)
-    $again = & $recorded
-    Assert-Dlss5True ($recovered.ExitCode -eq 0 -and $again['readback'] -ceq 'pass' -and $again['run'] -ceq $runUrl -and $again['workflow'] -ceq 'pass') "The passing retry lost the run that published the release: $(ConvertTo-Json $again -Compress)"
-    Assert-Dlss5Equal (@($recovered.Calls | Where-Object { $_ -match '/dispatches |^run watch ' }) -join ' | ') '' 'A retry on the published release started a run.'
+    finally { $null = Stop-Dlss5LatestEndpoint -Endpoint $endpoint }
+}
+
+Invoke-Dlss5Case 'publication readback appends what an anonymous reader of the latest release saw, and the read never changes the readback' {
+    # Tools/Publish-Release.ps1 on a published release, rerun once for each answer the anonymous read can get, with the authenticated reads
+    # confirming the release, so each run is a retry after a passing readback; then one run whose authenticated read names another release.
+    $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-anonymous-latest' -Package $script:PackageUtf8.GetBytes("anonymous latest package`r`n")
+    $tag = $fixture.Tag
+    $records = Join-Path $fixture.Root 'release-records'
+    $publication = Join-Path $records ($tag + '\publication.json')
+    $log = Join-Path $records ($tag + '\anonymous-latest.jsonl')
+    $published = @{ match = "^release view $tag "; stdout = '{"isDraft":false,"isPrerelease":false}' }
+    $latest = { param([string]$Answer) @{ match = '^api repos/astenlund/DLSS5-Bot/releases/latest '; stdout = $Answer } }
+    $assets = @{ match = "^release download $tag "; files = @{ 'DLSS5-Bot.cmd' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd'); 'DLSS5-Bot.cmd.sha256' = (Join-Path $fixture.Build 'DLSS5-Bot.cmd.sha256') } }
+    # Windows takes about two seconds to refuse a connection to a closed port, so only the row that waits for a timeout gets one second.
+    $run = { param([string]$Root, [object[]]$Rules, [string]$Timeout = '5') Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Release.ps1' -Arguments @('-Tag', $tag, '-RecordsRoot', $records, '-AnonymousApiRoot', $Root, '-AnonymousTimeoutSeconds', $Timeout) -Rules $Rules }
+    # Each row: its name, the endpoint's answer or $null for an address nothing listens on, and the sample the read must append.
+    $rows = @(
+        , @('matching answer', @{ status = 200; body = ('{"tag_name":"' + $tag + '"}') }, @{ tag = $tag })
+        , @('previous-release answer', @{ status = 200; body = '{"tag_name":"v0-9"}' }, @{ tag = 'v0-9' })
+        , @('HTTP error', @{ status = 503; body = '' }, @{ http_status = 503 })
+        , @('body without a tag name', @{ status = 200; body = '{"name":"v0-9"}' }, @{ failure = 'unparsable' })
+        , @('timeout', @{ hang = $true }, @{ failure = 'timeout' })
+        , @('failure without a response', $null, @{ failure = 'no-response' })
+    )
+    $endpoint = Start-Dlss5LatestEndpoint -Answers @($rows | Where-Object { $null -ne $_[1] } | ForEach-Object { $_[1] })
+    $closed = Get-Dlss5ClosedLoopbackRoot
+    try {
+        foreach ($row in $rows) {
+            if ($row.Count -ne 3) { throw 'An anonymous read row does not hold a name, its answer and its sample.' }
+            $readback = & $run $(if ($null -eq $row[1]) { $closed } else { $endpoint.Root }) @($published, (& $latest $tag), $assets) $(if ($row[2]['failure'] -ceq 'timeout') { '1' } else { '5' })
+            $record = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable -DateKind String
+            $sample = (Read-Dlss5AnonymousSamples -Path $log)[-1]
+            $expected = $row[2]
+            Assert-Dlss5True ($readback.ExitCode -eq 0 -and $record['readback'] -ceq 'pass' -and $readback.Text.Contains("readback pass: latest $tag")) "The readback with an anonymous $($row[0]) did not pass: $($readback.Text)"
+            Assert-Dlss5Equal (($record.Keys | Sort-Object -CaseSensitive) -join ',') 'checksum,latest,package_sha256,readback,run,tag,workflow' "The readback with an anonymous $($row[0]) changed the fields of its record."
+            Assert-Dlss5True ($sample['time'] -cmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$') "The anonymous $($row[0]) was appended without its UTC time: $(ConvertTo-Json $sample -Compress)"
+            $name = @($expected.Keys)[0]
+            Assert-Dlss5True ($sample.Count -eq 2 -and $sample[$name] -ceq $expected[$name]) "The anonymous $($row[0]) was appended as $(ConvertTo-Json $sample -Compress), not $(ConvertTo-Json $expected -Compress)."
+            Assert-Dlss5True ($readback.Text.Contains("anonymous latest read: $($expected[$name])")) "The readback did not report its anonymous $($row[0]): $($readback.Text)"
+        }
+        # Every rerun after a passing readback appended its own sample, and none replaced an earlier one.
+        $kept = Read-Dlss5AnonymousSamples -Path $log
+        Assert-Dlss5Equal (@($kept | ForEach-Object { $s = $_; @($s.Keys | Where-Object { $_ -cne 'time' } | ForEach-Object { $s[$_] }) -join '' }) -join ' | ') ("$tag | v0-9 | 503 | unparsable | timeout | no-response") 'The samples of the reruns are not all kept in their order.'
+    }
+    finally { $requests = Stop-Dlss5LatestEndpoint -Endpoint $endpoint }
+    # Each read the endpoint answered asked as the engine's reader asks, without credentials.
+    Assert-Dlss5Equal $requests.Count 5 'The endpoint did not receive one anonymous read for each answer.'
+    foreach ($request in $requests) {
+        $lines = @($request -split "`n")
+        Assert-Dlss5True ($lines[0] -ceq 'GET /repos/astenlund/DLSS5-Bot/releases/latest HTTP/1.1') "The anonymous read did not ask for the latest release: $($lines[0])"
+        foreach ($header in @('Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28', 'User-Agent: Pluri-Bot/1')) { Assert-Dlss5True ($lines -ccontains $header) "The anonymous read did not send '$header': $request" }
+        Assert-Dlss5True (-not ($lines | Where-Object { $_ -match '^Authorization:' })) "The anonymous read sent credentials: $request"
+    }
+    # A readback whose authenticated read names another release fails, and its anonymous read is still appended.
+    $failing = Start-Dlss5LatestEndpoint -Answers @(@{ status = 200; body = ('{"tag_name":"' + $tag + '"}') })
+    try { $stopped = & $run $failing.Root @($published, (& $latest 'v0-9'), $assets) }
+    finally { $null = Stop-Dlss5LatestEndpoint -Endpoint $failing }
+    $record = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable -DateKind String
+    $samples = Read-Dlss5AnonymousSamples -Path $log
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains("GitHub did not confirm $tag as the latest release.") -and $record['readback'] -ceq 'fail' -and $record['latest'] -ceq 'v0-9') "The readback did not fail over another latest release: $($stopped.Text)"
+    Assert-Dlss5True ($samples.Count -eq 7 -and $samples[-1]['tag'] -ceq $tag) "The failed readback did not append its anonymous read: $(ConvertTo-Json $samples[-1] -Compress)"
 }
 
 Invoke-Dlss5Case 'publication publish step rereads the latest release for a while before it fails the run' {
@@ -576,6 +716,13 @@ Invoke-Dlss5Case 'publication publish step rereads the latest release for a whil
     # A failed read and an answer that still names the previous release are followed by the answer that names this one.
     $settled = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments $arguments -Rules ($draft + @(@{ match = $latest; times = 1; exit = 1 }, @{ match = $latest; times = 1; stdout = 'v0-9' }, @{ match = $latest; stdout = $tag }))
     Assert-Dlss5True ($settled.ExitCode -eq 0 -and $settled.Text.Contains("published $tag as the latest release") -and (& $reads $settled) -eq 3) "The publish step did not reread the latest release until it named $($tag): $($settled.Text)"
+    # The log names each read that did not confirm the release, and the success line the read that did, each with its time after the edit.
+    $logged = @(
+        "read 1 at [0-9]+[.][0-9] s: GitHub's latest release could not be read"
+        'read 2 at [0-9]+[.][0-9] s: GitHub named v0-9 as the latest release'
+        ("published $tag as the latest release, sha256 $($fixture.Sha256), confirmed by read 3 at [0-9]+[.][0-9] s after publishing")
+    )
+    foreach ($pattern in $logged) { Assert-Dlss5True ($settled.Text -match $pattern) "The publish step's log does not hold the line '$pattern': $($settled.Text)" }
     # An answer that never names this release fails the run after the attempts, saying that the release itself is published.
     $stuck = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments $arguments -Rules ($draft + @(@{ match = $latest; stdout = 'v0-9' }))
     Assert-Dlss5True ($stuck.ExitCode -ne 0 -and $stuck.Text.Contains("GitHub's last answer named v0-9 as the latest release, not $tag, after 3 reads. $tag itself is published.") -and (& $reads $stuck) -eq 3) "The publish step did not fail after its attempts: $($stuck.Text)"
