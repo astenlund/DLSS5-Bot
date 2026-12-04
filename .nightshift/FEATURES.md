@@ -94,6 +94,10 @@ Pre-dependency-analysis brainstorms live here. An entry is a draft feature whose
 
 Run the full post-review pass as a CI job on the reviewed commit once the project lives in GitHub repositories, so the publication gate cites a green run instead of a local run the author waits through.
 
+### [Lag of the latest release after publication](features/latest-release-lag.md)
+
+Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
+
 ## Release procedure
 
 ### [Lighter post-review gate](features/lighter-post-review-gate.md)
