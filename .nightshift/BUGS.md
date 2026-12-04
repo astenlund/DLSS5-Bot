@@ -47,12 +47,6 @@ Priority: fix this before a release that adds or removes an `INSTRUCTIONS.<name>
 
 **Requires:** none.
 
-### A rerun of the release workflow can create a second draft, or stop at a draft whose upload failed
-
-`tools/New-DraftRelease.ps1` treats any non-zero exit of `gh release view` as a sign that no release exists, and goes on to `gh release create --draft`. The release procedure in `AGENTS.md` reruns the workflow on the same tag after a transient failure, so a network or API error in that lookup on a rerun creates a second draft for the tag. The review reported that GitHub allows several drafts with one tag name, in which case later steps act on whichever draft `gh release view` returns and leave the other behind. Also, `gh release create --draft` creates the draft before it uploads the assets and keeps the draft when an upload fails. A rerun that finds the draft only downloads and compares the expected files, so it stops at the missing file instead of finishing the upload. Nothing wrong is published, because the publication steps refuse an incomplete draft, but the author must remove the draft by hand before the release can go on. Pluri-Bot's `tools/New-EngineDraft.ps1` has the same shape, so the fix covers both scripts: it tells "not found" apart from other lookup failures and stops on the others, and it either uploads missing assets to an existing draft or the release procedures tell the author to remove an incomplete draft before the rerun. Found by code reviews of the Tooling and workflows phase of step 2; the adjudication of 2026-12-03 tracked the two findings as one entry.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
