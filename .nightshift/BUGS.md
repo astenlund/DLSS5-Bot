@@ -29,12 +29,6 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-### Prompt parity refuses a release that adds or removes a situational instruction file
-
-Priority: fix this before a release that adds or removes an `INSTRUCTIONS.<name>.md` file is planned, because no such release can pass verification today. `tools/Write-PromptChanges.ps1` cuts each recorded file change from the baseline tag and from the working tree, so it throws when the baseline tag lacks the file, as for an added file, and when the working tree lacks it, as for a removed file. If the author leaves the file out of the recorded prompt changes instead, `tools/Compare-PromptParity.ps1` fails because the file "is rendered by only one release". `tools/Verify-Candidate.ps1` runs both tools, so it refuses such a candidate before review, and the author would have to change a tool to release it. The fix lets the release record describe an added or removed instruction file and lets the cutter and the parity comparison accept it. Found by the code review of the Tooling and workflows phase of step 2; the adjudication of 2026-12-03 tracked it with priority.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
