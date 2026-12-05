@@ -9,10 +9,12 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
 # Legacy packages name their engine functions with the Dlss5 prefix and new-line engines with PluriBot; both render here.
 $prefix = if ($null -ne (Get-Command Get-PluriBotBootstrapIdentity -ErrorAction SilentlyContinue)) { 'PluriBot' } else { 'Dlss5' }
 $identity = & ('Get-' + $prefix + 'BootstrapIdentity') -Bytes ([IO.File]::ReadAllBytes($Package)) -Strict
-# Reverse each recorded change in its source file before rendering, while placeholders are still literal.
+# Reverse each recorded change in its source file before rendering, while placeholders are still literal, and reverse each added or removed
+# instruction file, so the candidate renders with the baseline's set of files.
 if ($PairsFile.Length -gt 0) {
     $newline = [string][char]13 + [char]10
-    foreach ($pair in @((Get-Content -Raw -LiteralPath $PairsFile | ConvertFrom-Json).pairs | Where-Object { $null -ne $_.PSObject.Properties['file'] })) {
+    $pairs = @((Get-Content -Raw -LiteralPath $PairsFile | ConvertFrom-Json).pairs | Where-Object { $null -ne $_.PSObject.Properties['file'] })
+    foreach ($pair in @($pairs | Where-Object { $null -eq $_.PSObject.Properties['change'] })) {
         $name = [string]$pair.file
         if (-not $identity.MissionFiles.Contains($name) -or ($name -cne 'MISSION.md' -and -not $name.StartsWith('INSTRUCTIONS.', [StringComparison]::Ordinal))) {
             throw "The recorded change '$($pair.where)' names no prompt file in the candidate: $name"
@@ -26,6 +28,29 @@ if ($PairsFile.Length -gt 0) {
         }
         $before = $pair.before.Replace("`n", $newline)
         $identity.MissionFiles[$name] = $utf8.GetBytes($text.Remove($start, $after.Length).Insert($start, $before))
+    }
+    $wholeFiles = @($pairs | Where-Object { $null -ne $_.PSObject.Properties['change'] })
+    foreach ($pair in $wholeFiles) {
+        # Write-PromptChanges.ps1 has checked that the pair names an instruction file.
+        $name = [string]$pair.file
+        if ($pair.change -ceq 'added') {
+            if (-not $identity.MissionFiles.Contains($name)) { throw "The recorded change '$($pair.where)' adds $name, but the candidate does not hold it." }
+            if ($utf8.GetString([byte[]]$identity.MissionFiles[$name]) -cne [string]$pair.after) { throw "The recorded change '$($pair.where)' adds $name with other text than the candidate holds." }
+            $identity.MissionFiles.Remove($name)
+        }
+        elseif ($pair.change -ceq 'removed') {
+            if ($identity.MissionFiles.Contains($name)) { throw "The recorded change '$($pair.where)' removes $name, but the candidate still holds it." }
+            $identity.MissionFiles[$name] = $utf8.GetBytes([string]$pair.before)
+        }
+        else { throw "The recorded change '$($pair.where)' has the change kind $($pair.change), which is neither added nor removed." }
+    }
+    if ($wholeFiles.Count -gt 0) {
+        # A package holds its mission files in ordinal order, so a restored file takes its place among them.
+        $names = [string[]]@($identity.MissionFiles.Keys)
+        [Array]::Sort($names, [StringComparer]::Ordinal)
+        $sorted = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        foreach ($name in $names) { $sorted[$name] = $identity.MissionFiles[$name] }
+        $identity.MissionFiles = $sorted
     }
 }
 $template =& ('Get-' + $prefix + 'MissionTemplate') -Files $identity.MissionFiles -MissionId $identity.MissionId

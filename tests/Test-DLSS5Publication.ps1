@@ -1,6 +1,6 @@
 # Loaded by the release suite after the release cases: the release record, the publication checks the release and publish workflows run,
 # the draft step, the publish step and the readback as the tools run them, and the install of a published release as this machine's
-# canonical copy. No case reads GitHub, because the publication checks run on fixtures of the release listings and the tool cases run
+# canonical copy, and the prompt parity tools that verification runs. No case reads GitHub, because the publication checks run on fixtures of the release listings and the tool cases run
 # against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the readback's anonymous read sent to a local endpoint.
 . (Join-Path $PSScriptRoot '..\tools\Release-Common.ps1')
 
@@ -826,4 +826,117 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
     $unclassified = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $drift -ProbeDirectory $probes
     $unclassifiedText = $unclassified.Lines -join ' | '
     Assert-Dlss5True (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
+}
+
+function Invoke-Dlss5PromptTool {
+    param([Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string[]]$Arguments)
+
+    # Runs a prompt parity tool in a process of its own and returns its exit code and its unwrapped output, errors included.
+    $result = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', $Script) + $Arguments) -InputLines @()
+
+    return [pscustomobject]@{ ExitCode = $result.ExitCode; Text = (ConvertTo-Dlss5UnwrappedText ($result.StandardOutput + $result.StandardError)) }
+}
+
+Invoke-Dlss5Case 'publication prompt parity reverses an added or a removed instruction file by its whole-file change, and refuses one the candidate contradicts' {
+    $folder = Join-Path $script:ScratchRoot 'prompt-parity-files'
+    $null = New-Item -ItemType Directory -Force $folder
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $newline = [string][char]13 + [char]10
+    $mission = $utf8.GetString([byte[]](Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes).MissionFiles['MISSION.md'])
+    $listed = '  - {{instruction:bootstrap-changes}}' + $newline + '    Trigger: before proposing, building, or adopting a bootstrap change.' + $newline
+    Assert-Dlss5Equal ([regex]::Matches($mission, [regex]::Escape($listed)).Count) 1 'The candidate''s MISSION.md does not list bootstrap-changes exactly once.'
+    # A release that adds an instruction file also lists it in MISSION.md, so each case records that edit beside the whole-file change.
+    $extended = $listed + '  - {{instruction:suite-extra}}' + $newline + '    Trigger: when the suite asks for it.' + $newline
+    $extra = 'Suite instruction text.' + $newline + 'Its second line.' + $newline
+    $plain = Join-Path $folder 'plain.cmd'
+    $added = Join-Path $folder 'added.cmd'
+    [IO.File]::WriteAllBytes($plain, $script:CandidateBytes)
+    [IO.File]::WriteAllBytes($added, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'MISSION.md' = $utf8.GetBytes($mission.Replace($listed, $extended)); 'INSTRUCTIONS.suite-extra.md' = $utf8.GetBytes($extra) })))
+    $lf = [string][char]10
+    $listing = [ordered]@{ where = 'MISSION.md lists suite-extra'; file = 'MISSION.md'; before = $listed.Replace($newline, $lf); after = $extended.Replace($newline, $lf) }
+    $unlisting = [ordered]@{ where = 'MISSION.md no longer lists suite-extra'; file = 'MISSION.md'; before = $extended.Replace($newline, $lf); after = $listed.Replace($newline, $lf) }
+    $parity = Join-Path $PSScriptRoot '..\tools\Compare-PromptParity.ps1'
+    $compare = {
+        param([string]$Name, [string]$Baseline, [string]$Candidate, [object[]]$Pairs)
+        $path = Join-Path $folder ($Name + '.json')
+        [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject ([ordered]@{ pairs = $Pairs }) -Depth 4), $utf8)
+
+        return Invoke-Dlss5PromptTool -Script $parity -Arguments @('-Baseline', $Baseline, '-Candidate', $Candidate, '-PairsFile', $path)
+    }
+
+    # Without its whole-file change, an added file is rendered by the candidate alone, and a removed file leaves the restored listing naming a
+    # file the candidate lacks.
+    $addedBare = & $compare 'added-bare' $plain $added @($listing)
+    Assert-Dlss5True ($addedBare.ExitCode -ne 0 -and $addedBare.Text.Contains('FAIL file|INSTRUCTIONS.suite-extra.md is rendered by only one release')) "An added file without its whole-file change did not fail as rendered by one release: $($addedBare.Text)"
+    $removedBare = & $compare 'removed-bare' $added $plain @($unlisting)
+    Assert-Dlss5True ($removedBare.ExitCode -ne 0 -and $removedBare.Text.Contains('names a missing instruction file: instruction:suite-extra')) "A removed file without its whole-file change did not fail on the missing instruction file: $($removedBare.Text)"
+    # With it, the candidate renders with the baseline's files and both releases match.
+    $addedWhole = & $compare 'added-whole' $plain $added @($listing, [ordered]@{ where = 'adds suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'added'; after = $extra })
+    Assert-Dlss5True ($addedWhole.ExitCode -eq 0 -and $addedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $addedWhole.Text.Contains('PASS file|INSTRUCTIONS.bootstrap-changes.md')) "An added file with its whole-file change did not pass: $($addedWhole.Text)"
+    $removedWhole = & $compare 'removed-whole' $added $plain @($unlisting, [ordered]@{ where = 'removes suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'removed'; before = $extra })
+    Assert-Dlss5True ($removedWhole.ExitCode -eq 0 -and $removedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $removedWhole.Text.Contains('PASS file|INSTRUCTIONS.suite-extra.md')) "A removed file with its whole-file change did not pass: $($removedWhole.Text)"
+    # A whole-file change that the candidate contradicts refuses the render instead of passing parity.
+    $otherText = & $compare 'added-other' $plain $added @($listing, [ordered]@{ where = 'adds suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'added'; after = ('Other text.' + $newline) })
+    Assert-Dlss5True ($otherText.ExitCode -ne 0 -and $otherText.Text.Contains('adds INSTRUCTIONS.suite-extra.md with other text than the candidate holds')) "An added file with other text than the record's passed: $($otherText.Text)"
+    $stillHeld = & $compare 'removed-held' $added $added @([ordered]@{ where = 'removes suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'removed'; before = $extra })
+    Assert-Dlss5True ($stillHeld.ExitCode -ne 0 -and $stillHeld.Text.Contains('removes INSTRUCTIONS.suite-extra.md, but the candidate still holds it')) "A removed file that the candidate still holds passed: $($stillHeld.Text)"
+}
+
+Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruction file whole from the side that holds it, and refuse a change the baseline or the working tree contradicts' {
+    # The writer takes its repository from its own location, so the case runs a copy of the tools in a scratch repository with a baseline tag.
+    $root = Join-Path $script:ScratchRoot 'prompt-changes-writer'
+    $mission = Join-Path $root 'mission-dlss5'
+    $null = New-Item -ItemType Directory -Force (Join-Path $root 'records\releases'), $mission
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\tools') -Destination $root -Recurse -Force
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $newline = [string][char]13 + [char]10
+    $lf = [string][char]10
+    $write = { param([string]$Name, [string]$Text) [IO.File]::WriteAllText((Join-Path $mission $Name), $Text, $utf8) }
+    $gone = 'Gone instruction.' + $newline + 'Its second line.' + $newline
+    $fresh = 'Fresh instruction.' + $newline
+    & $write 'MISSION.md' ('@@template' + $newline + 'start' + $newline + '  - {{instruction:gone}}' + $newline + 'end' + $newline)
+    & $write 'INSTRUCTIONS.kept.md' ('Kept instruction.' + $newline)
+    & $write 'INSTRUCTIONS.gone.md' $gone
+    [void](Invoke-Dlss5Git -Repository $root init)
+    [void](Invoke-Dlss5Git -Repository $root config user.name 'DLSS5 Tests')
+    [void](Invoke-Dlss5Git -Repository $root config user.email 'a.stenlund@gmail.com')
+    [void](Invoke-Dlss5Git -Repository $root config core.autocrlf false)
+    [void](Invoke-Dlss5Git -Repository $root add -- 'mission-dlss5')
+    [void](Invoke-Dlss5Git -Repository $root commit -m 'test: baseline mission')
+    [void](Invoke-Dlss5Git -Repository $root tag 'v1-1')
+    Remove-Item -LiteralPath (Join-Path $mission 'INSTRUCTIONS.gone.md')
+    & $write 'INSTRUCTIONS.fresh.md' $fresh
+    & $write 'MISSION.md' ('@@template' + $newline + 'start' + $newline + '  - {{instruction:fresh}}' + $newline + 'end' + $newline)
+    $candidate = New-Dlss5PublicationCandidate -Engine 1 -Mission 2
+    $baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('b' * 64) }
+    $predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('b' * 64) }
+    $output = Join-Path $root 'prompt-changes.json'
+    $run = {
+        param([object[]]$Changes)
+        $text = New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ baseline = $baseline; interop_predecessor = $predecessor; prompt_changes = $Changes }
+        [IO.File]::WriteAllText((Join-Path $root 'records\releases\v1-2.json'), $text, $utf8)
+
+        return Invoke-Dlss5PromptTool -Script (Join-Path $root 'tools\Write-PromptChanges.ps1') -Arguments @('-Tag', 'v1-2', '-Output', $output)
+    }
+
+    $written = & $run @(
+        [ordered]@{ where = 'the listing names fresh'; file = 'MISSION.md'; start = 'start'; end = 'end' },
+        [ordered]@{ where = 'adds fresh'; file = 'INSTRUCTIONS.fresh.md'; change = 'added' },
+        [ordered]@{ where = 'removes gone'; file = 'INSTRUCTIONS.gone.md'; change = 'removed' })
+    Assert-Dlss5True ($written.ExitCode -eq 0 -and $written.Text.Contains('wrote 3 prompt changes')) "The writer did not write the three changes: $($written.Text)"
+    $pairs = @((Get-Content -Raw -LiteralPath $output | ConvertFrom-Json -DateKind String).pairs)
+    Assert-Dlss5Equal $pairs[0].before ('start' + $lf + '  - {{instruction:gone}}' + $lf + 'end') 'The anchored change did not cut the baseline block.'
+    Assert-Dlss5Equal $pairs[0].after ('start' + $lf + '  - {{instruction:fresh}}' + $lf + 'end') 'The anchored change did not cut the working tree block.'
+    Assert-Dlss5True ($pairs[1].change -ceq 'added' -and $pairs[1].after -ceq $fresh -and $null -eq $pairs[1].PSObject.Properties['before']) 'The added file did not carry the working tree''s whole text alone.'
+    Assert-Dlss5True ($pairs[2].change -ceq 'removed' -and $pairs[2].before -ceq $gone -and $null -eq $pairs[2].PSObject.Properties['after']) 'The removed file did not carry the baseline''s whole text, endings included, alone.'
+    foreach ($refusal in @(
+        @{ Change = [ordered]@{ where = 'adds kept'; file = 'INSTRUCTIONS.kept.md'; change = 'added' }; Reason = 'adds INSTRUCTIONS.kept.md, but the baseline tag v1-1 already holds it' },
+        @{ Change = [ordered]@{ where = 'removes kept'; file = 'INSTRUCTIONS.kept.md'; change = 'removed' }; Reason = 'removes INSTRUCTIONS.kept.md, but the working tree still holds it' },
+        @{ Change = [ordered]@{ where = 'renames kept'; file = 'INSTRUCTIONS.kept.md'; change = 'renamed' }; Reason = 'has the change kind renamed, which is neither added nor removed' },
+        @{ Change = [ordered]@{ where = 'adds the mission'; file = 'MISSION.md'; change = 'added' }; Reason = 'names MISSION.md, which is not an instruction file' },
+        @{ Change = [ordered]@{ where = 'adds fresh'; file = 'INSTRUCTIONS.fresh.md'; change = 'added'; start = 'Fresh' }; Reason = 'The whole-file prompt change ''adds fresh'' takes no start' },
+        @{ Change = [ordered]@{ where = 'cuts gone'; file = 'INSTRUCTIONS.gone.md'; start = 'Gone'; end = 'line.' }; Reason = 'names INSTRUCTIONS.gone.md, which the working tree does not hold' })) {
+        $refused = & $run @($refusal.Change)
+        Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refused.Text.Contains($refusal.Reason)) "The writer did not refuse with '$($refusal.Reason)': $($refused.Text)"
+    }
 }

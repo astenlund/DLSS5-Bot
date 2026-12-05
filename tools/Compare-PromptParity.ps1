@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 # Renders the baseline's and the candidate's DLSS mission prompts from identical inputs in every mode, with and without a task, each in its own process,
 # and requires them to match after normalizing exactly the per-release identity (bootstrap_version, the bootstrap_engine_sha256 and
 # mission_sha256 lines, and the per-launch prompt id in the section folder name). The renderer reverses recorded changes to mission files
-# before rendering. This script reverses the other recorded changes in the rendered candidate prompts and checks that each one applied.
+# before rendering, including an added or removed instruction file, so both releases render the same set of instruction files. This script reverses the other recorded changes in the rendered candidate prompts and checks that each one applied.
 # It also compares the instruction files.
 # Each run renders into a folder of its own, so two concurrent runs cannot read each other's renders.
 $work = Join-Path $PSScriptRoot ('..\.tmp\parity-' + [Guid]::NewGuid().ToString('N'))
