@@ -25,7 +25,6 @@ $exempt = [ordered]@{
     'Write-PluriBotGuardedNewFile' = 'writes the prompt files'
     'Remove-PluriBotAgentPromptFiles' = 'removes the prompt files after the launch'
     'Remove-PluriBotGuardedFile' = 'removes a partly written prompt file'
-    'ConvertFrom-PluriBotProjectConfig' = 'reads the mission configuration; the approval mode probe calls it only to build each cell''s approval mode'
 }
 $probes = @('Probe-AccountCheck.ps1', 'Probe-ApprovalModes.ps1')
 # From v62 Invoke-PluriBotInteractiveAgent holds these whole status lines, which record for its caller whether the prompt files were written

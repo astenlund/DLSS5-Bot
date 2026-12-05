@@ -23,8 +23,9 @@ foreach ($cell in $cells) {
     $commands = @(Get-Command $cell.Host -CommandType Application -ErrorAction SilentlyContinue)
     if ($commands.Count -lt 1) { $records.Add([ordered]@{ host = $cell.Host; mode = $cell.Mode; result = 'host not installed' }); continue }
     $command = $commands[0].Source
-    $json = '{"mission_id":"probe","rerun":false,"approval_mode":"' + $cell.Mode + '"}'
-    $project = ConvertFrom-PluriBotProjectConfig -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($json)) -Strict
+    # Only the cell's approval mode is set, so the arguments come from the compared launch functions alone; strict mode stops the probe
+    # if one of them starts reading another field of the mission configuration.
+    $project = [pscustomobject]@{ ApprovalMode = $cell.Mode }
     $script:PluriBotExecutingIdentity = [pscustomobject]@{ Project = $project; Seed = $null; State = $null }
     $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = $cell.Host; Command = $command; Model = ''; Effort = 'medium' }
     $arguments = @(Get-PluriBotAgentPrefixArguments -Agent $command -GameDirectory $scratch -MachineDirectory $scratch) + @($task)
