@@ -185,13 +185,18 @@ function Get-Dlss5ProbeVerdict {
     param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][ValidateSet('account', 'approval')][string]$Kind, [Parameter(Mandatory)][string]$Sha256)
 
     # The verdict of the latest probe record of the kind that names the package, by the UTC time in its file name, or null when none names it.
-    # A later record decides over an earlier one, so an earlier pass never hides a failed rerun; a file that cannot be read names no package.
+    # A later record decides over an earlier one, so an earlier pass never hides a failed rerun. A later file that cannot be read as a record,
+    # as an interrupted probe write leaves one, decides as a failure, because its run may have been of this package and its outcome is unknown.
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $null }
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter "probe-$Kind-*.json" | Sort-Object { $_.Name } -Descending -CaseSensitive)
     foreach ($file in $files) {
+        $record = $null
         try { $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false, $true))) }
-        catch { continue }
-        if ($record -isnot [pscustomobject] -or [string](Get-Dlss5RecordField $record 'candidate_sha256') -cne $Sha256) { continue }
+        catch {
+            # Left null: the file is judged below as a record that could not be read.
+        }
+        if ($record -isnot [pscustomobject]) { return [pscustomobject]@{ Path = $file.FullName; Passed = $false; Reason = 'it could not be read as a probe record, so the outcome of that run is unknown' } }
+        if ([string](Get-Dlss5RecordField $record 'candidate_sha256') -cne $Sha256) { continue }
         if ($Kind -ceq 'account') {
             $routes = @(Get-Dlss5RecordField $record 'routes')
             $contract = Get-Dlss5RecordField $record 'contract_matches_engine'
@@ -237,7 +242,7 @@ function Test-Dlss5LaunchEvidence {
     foreach ($probe in @(@('account', 'tools/Probe-AccountCheck.ps1'), @('approval', 'tools/Probe-ApprovalModes.ps1'))) {
         $verdict = Get-Dlss5ProbeVerdict -Directory $ProbeDirectory -Kind $probe[0] -Sha256 $sha256
         if ($null -eq $verdict) { $missing.Add("$($probe[1]) has no record in $ProbeDirectory for the candidate $sha256") }
-        elseif (-not $verdict.Passed) { $missing.Add("$($probe[1]) recorded a failure for the candidate in $($verdict.Path): $($verdict.Reason)") }
+        elseif (-not $verdict.Passed) { $missing.Add("$($probe[1]) does not pass on the candidate, because its latest record $($verdict.Path) decides: $($verdict.Reason)") }
         else { $used.Add($verdict.Path) }
     }
     if ($missing.Count -gt 0) {

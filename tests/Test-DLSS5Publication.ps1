@@ -803,12 +803,22 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
     & $record 'probe-account-20990103T000000Z.json' @{ candidate_sha256 = $candidateSha; routes = @(@{ route = 'direct' }); contract_matches_engine = $false }
     $failed = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
     $failedText = $failed.Lines -join ' | '
-    Assert-Dlss5True (-not $failed.Passed -and $failedText.Contains('tools/Probe-AccountCheck.ps1 recorded a failure') -and $failedText.Contains('tools/Probe-ApprovalModes.ps1 recorded a failure') -and $failedText.Contains('answered y')) "A failed probe rerun did not fail the evidence: $failedText"
+    Assert-Dlss5True (-not $failed.Passed -and $failedText.Contains('tools/Probe-AccountCheck.ps1 does not pass on the candidate') -and $failedText.Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate') -and $failedText.Contains('answered y')) "A failed probe rerun did not fail the evidence: $failedText"
     # A host that is not installed leaves a cell without an exit code, which fails the approval record.
     & $record 'probe-account-20990104T000000Z.json' (& $passingAccount $candidateSha)
     & $record 'probe-approval-20990104T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), @{ host = 'codex'; mode = 'auto'; result = 'host not installed' }) }
     $absentHost = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
-    Assert-Dlss5True (-not $absentHost.Passed -and ($absentHost.Lines -join ' ').Contains('tools/Probe-ApprovalModes.ps1 recorded a failure')) "An approval record with a host not installed passed: $($absentHost.Lines -join ' | ')"
+    Assert-Dlss5True (-not $absentHost.Passed -and ($absentHost.Lines -join ' ').Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate')) "An approval record with a host not installed passed: $($absentHost.Lines -join ' | ')"
+    # A newer record that cannot be read, as an interrupted probe write leaves a truncated or empty file, decides over an earlier pass, because
+    # the outcome of its run is unknown.
+    & $record 'probe-approval-20990104T000001Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y')) }
+    $recovered = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    Assert-Dlss5True $recovered.Passed "A passing rerun did not settle the evidence: $($recovered.Lines -join ' | ')"
+    [IO.File]::WriteAllText((Join-Path $probes 'probe-approval-20990104T000002Z.json'), '{"candidate_sha256":', $utf8)
+    [IO.File]::WriteAllText((Join-Path $probes 'probe-account-20990104T000002Z.json'), '', $utf8)
+    $unreadable = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    $unreadableText = $unreadable.Lines -join ' | '
+    Assert-Dlss5True (-not $unreadable.Passed -and $unreadableText.Contains('probe-approval-20990104T000002Z.json') -and $unreadableText.Contains('probe-account-20990104T000002Z.json') -and $unreadableText.Contains('could not be read')) "An unreadable newer probe record let an earlier pass decide: $unreadableText"
     # A compared function that calls an unclassified payload function stops the comparison, and passing records of that package do not help.
     $driftSha = & $sha256 $drift
     & $record 'probe-account-20990105T000000Z.json' (& $passingAccount $driftSha)
