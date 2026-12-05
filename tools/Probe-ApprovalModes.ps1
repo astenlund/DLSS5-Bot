@@ -45,6 +45,8 @@ $versions = [ordered]@{}
 foreach ($name in @('claude', 'codex')) { $found = @(Get-Command $name -CommandType Application -ErrorAction SilentlyContinue); if ($found.Count -gt 0) { $versions[$name] = (& $found[0].Source --version 2>&1 | Out-String).Trim() } }
 $null = New-Item -ItemType Directory -Force -Path $RecordDirectory
 $path = Join-Path $RecordDirectory ('probe-approval-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') + '.json')
-[IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject ([ordered]@{ probed_at = (Get-Date).ToUniversalTime().ToString('o'); versions = $versions; cells = $records }) -Depth 4) + "`r`n", [Text.UTF8Encoding]::new($false))
+# The candidate's SHA-256 ties the record to the package whose code built the arguments, which the full checks require when the launch functions changed.
+$candidateSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Candidate)))
+[IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject ([ordered]@{ probed_at = (Get-Date).ToUniversalTime().ToString('o'); candidate_sha256 = $candidateSha256; versions = $versions; cells = $records }) -Depth 4) + "`r`n", [Text.UTF8Encoding]::new($false))
 Remove-Item -Recurse -Force $scratch
 "recorded $path"

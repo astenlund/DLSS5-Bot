@@ -750,3 +750,70 @@ Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL
     $failed = & $sweep
     Assert-Dlss5True ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
 }
+
+Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper stops the comparison' {
+    $folder = Join-Path $script:ScratchRoot 'launch-evidence'
+    $null = New-Item -ItemType Directory -Force $folder
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $text = $utf8.GetString($script:CandidateBytes)
+    $start = 'return [Diagnostics.Process]::Start($Info)'
+    Assert-Dlss5Equal ([regex]::Matches($text, [regex]::Escape($start)).Count) 1 'The package does not hold the start of Start-PluriBotAgentProcess exactly once.'
+    $write = {
+        param([string]$Name, [string]$Content)
+        $path = Join-Path $folder $Name
+        [IO.File]::WriteAllText($path, $Content, $utf8)
+
+        return $path
+    }
+    $baseline = & $write 'baseline.cmd' $text
+    $changed = & $write 'changed.cmd' $text.Replace($start, $start + ' # changed launch')
+    $definition = 'function Start-PluriBotAgentProcess {'
+    $drift = & $write 'drift.cmd' $text.Replace($definition, "function Get-PluriBotSuiteDriftHelper { }`r`n`r`n$definition").Replace($start, "`$null = Get-PluriBotSuiteDriftHelper`r`n    $start")
+    $sha256 = { param([string]$Path) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))) }
+    $probes = Join-Path $folder 'probes'
+    $null = New-Item -ItemType Directory -Force $probes
+    $record = {
+        param([string]$Name, [hashtable]$Fields)
+        [IO.File]::WriteAllText((Join-Path $probes $Name), (ConvertTo-Json -InputObject $Fields -Depth 4), $utf8)
+    }
+    $passingAccount = { param([string]$Sha) @{ candidate_sha256 = $Sha; routes = @(@{ route = 'direct' }, @{ route = 'cmd shim' }); contract_matches_engine = $true } }
+    $cell = { param([string]$Answer) @{ host = 'claude'; mode = 'auto'; exit_code = 0; answer = $Answer } }
+
+    # Unchanged launch functions carry the earlier probe records forward without reading any.
+    $same = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $baseline -ProbeDirectory $probes
+    Assert-Dlss5True ($same.Passed -and ($same.Lines -join ' ').Contains('carry forward')) "Unchanged launch functions did not pass: $($same.Lines -join ' | ')"
+    # A changed launch function without probe records of the candidate fails, naming both probes.
+    $bare = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    $bareText = $bare.Lines -join ' | '
+    Assert-Dlss5True (-not $bare.Passed -and $bareText.Contains('changed from the baseline: Start-PluriBotAgentProcess') -and $bareText.Contains('tools/Probe-AccountCheck.ps1 has no record') -and $bareText.Contains('tools/Probe-ApprovalModes.ps1 has no record')) "A launch change without probe records did not fail naming both probes: $bareText"
+    # Passing records of another package do not count.
+    & $record 'probe-account-20990101T000000Z.json' (& $passingAccount ('0' * 64))
+    & $record 'probe-approval-20990101T000000Z.json' @{ candidate_sha256 = ('0' * 64); cells = @((& $cell 'y')) }
+    $other = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    Assert-Dlss5True (-not $other.Passed -and ($other.Lines -join ' ').Contains('tools/Probe-AccountCheck.ps1 has no record')) "Probe records of another package stood in for the candidate's: $($other.Lines -join ' | ')"
+    # Passing records of the candidate stand in for the comparison, and the evidence names them.
+    $candidateSha = & $sha256 $changed
+    & $record 'probe-account-20990102T000000Z.json' (& $passingAccount $candidateSha)
+    & $record 'probe-approval-20990102T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), (& $cell ' Y ')) }
+    $probed = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    $probedText = $probed.Lines -join ' | '
+    Assert-Dlss5True ($probed.Passed -and $probedText.Contains('probe-account-20990102T000000Z.json') -and $probedText.Contains('probe-approval-20990102T000000Z.json')) "Passing probe records of the candidate did not stand in for the comparison: $probedText"
+    # A later failed rerun decides over the earlier pass: a cell answered otherwise, and an account check whose output the parser refused.
+    & $record 'probe-approval-20990103T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), (& $cell 'n: no auto mode shown')) }
+    & $record 'probe-account-20990103T000000Z.json' @{ candidate_sha256 = $candidateSha; routes = @(@{ route = 'direct' }); contract_matches_engine = $false }
+    $failed = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    $failedText = $failed.Lines -join ' | '
+    Assert-Dlss5True (-not $failed.Passed -and $failedText.Contains('tools/Probe-AccountCheck.ps1 recorded a failure') -and $failedText.Contains('tools/Probe-ApprovalModes.ps1 recorded a failure') -and $failedText.Contains('answered y')) "A failed probe rerun did not fail the evidence: $failedText"
+    # A host that is not installed leaves a cell without an exit code, which fails the approval record.
+    & $record 'probe-account-20990104T000000Z.json' (& $passingAccount $candidateSha)
+    & $record 'probe-approval-20990104T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), @{ host = 'codex'; mode = 'auto'; result = 'host not installed' }) }
+    $absentHost = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
+    Assert-Dlss5True (-not $absentHost.Passed -and ($absentHost.Lines -join ' ').Contains('tools/Probe-ApprovalModes.ps1 recorded a failure')) "An approval record with a host not installed passed: $($absentHost.Lines -join ' | ')"
+    # A compared function that calls an unclassified payload function stops the comparison, and passing records of that package do not help.
+    $driftSha = & $sha256 $drift
+    & $record 'probe-account-20990105T000000Z.json' (& $passingAccount $driftSha)
+    & $record 'probe-approval-20990105T000000Z.json' @{ candidate_sha256 = $driftSha; cells = @((& $cell 'y')) }
+    $unclassified = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $drift -ProbeDirectory $probes
+    $unclassifiedText = $unclassified.Lines -join ' | '
+    Assert-Dlss5True (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
+}

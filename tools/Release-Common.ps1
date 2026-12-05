@@ -181,6 +181,75 @@ function Get-Dlss5BaselineRefusals {
     }
 }
 
+function Get-Dlss5ProbeVerdict {
+    param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][ValidateSet('account', 'approval')][string]$Kind, [Parameter(Mandatory)][string]$Sha256)
+
+    # The verdict of the latest probe record of the kind that names the package, by the UTC time in its file name, or null when none names it.
+    # A later record decides over an earlier one, so an earlier pass never hides a failed rerun; a file that cannot be read names no package.
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $null }
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter "probe-$Kind-*.json" | Sort-Object { $_.Name } -Descending -CaseSensitive)
+    foreach ($file in $files) {
+        try { $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false, $true))) }
+        catch { continue }
+        if ($record -isnot [pscustomobject] -or [string](Get-Dlss5RecordField $record 'candidate_sha256') -cne $Sha256) { continue }
+        if ($Kind -ceq 'account') {
+            $routes = @(Get-Dlss5RecordField $record 'routes')
+            $contract = Get-Dlss5RecordField $record 'contract_matches_engine'
+            $passed = $routes.Count -gt 0 -and $contract -is [bool] -and $contract
+            $reason = if ($passed) { '' } else { "the account check's output did not match the engine's parser on every route" }
+        }
+        else {
+            $cells = @(Get-Dlss5RecordField $record 'cells' | Where-Object { $null -ne $_ })
+            $failed = @($cells | Where-Object { $_ -isnot [pscustomobject] -or (Get-Dlss5RecordField $_ 'exit_code') -ne 0 -or ([string](Get-Dlss5RecordField $_ 'answer')).Trim() -ine 'y' })
+            $passed = $cells.Count -gt 0 -and $failed.Count -eq 0
+            $reason = if ($passed) { '' } elseif ($cells.Count -eq 0) { 'it holds no cell' } else { 'not every cell exited with code 0 and was answered y' }
+        }
+
+        return [pscustomobject]@{ Path = $file.FullName; Passed = $passed; Reason = $reason }
+    }
+
+    return $null
+}
+
+function Test-Dlss5LaunchEvidence {
+    param([Parameter(Mandatory)][string]$Baseline, [Parameter(Mandatory)][string]$Candidate, [Parameter(Mandatory)][string]$ProbeDirectory)
+
+    # The full checks' evidence for the host launch: the launch functions match the baseline's, so the earlier account check and approval mode
+    # probe records carry forward, or they changed and the latest records of both probes on this candidate pass. A comparison that cannot
+    # decide fails whatever the records say. Returns whether the evidence holds and the lines that record it.
+    $lines = [Collections.Generic.List[string]]::new()
+    $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Compare-LaunchFunctions.ps1') -Baseline $Baseline -Candidate $Candidate 2>&1 | Out-String).Trim()
+    $code = $LASTEXITCODE
+    $lines.Add($output)
+    if ($code -eq 0) {
+        $lines.Add('PASS the host launch functions match the baseline''s, so the earlier account check and approval mode probe records carry forward')
+
+        return [pscustomobject]@{ Passed = $true; Lines = $lines.ToArray() }
+    }
+    if ($code -ne 3) {
+        $lines.Add("FAIL the launch function comparison could not decide (exit code $code), and no probe record stands in for it")
+
+        return [pscustomobject]@{ Passed = $false; Lines = $lines.ToArray() }
+    }
+    $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Candidate)))
+    $missing = [Collections.Generic.List[string]]::new()
+    $used = [Collections.Generic.List[string]]::new()
+    foreach ($probe in @(@('account', 'tools/Probe-AccountCheck.ps1'), @('approval', 'tools/Probe-ApprovalModes.ps1'))) {
+        $verdict = Get-Dlss5ProbeVerdict -Directory $ProbeDirectory -Kind $probe[0] -Sha256 $sha256
+        if ($null -eq $verdict) { $missing.Add("$($probe[1]) has no record in $ProbeDirectory for the candidate $sha256") }
+        elseif (-not $verdict.Passed) { $missing.Add("$($probe[1]) recorded a failure for the candidate in $($verdict.Path): $($verdict.Reason)") }
+        else { $used.Add($verdict.Path) }
+    }
+    if ($missing.Count -gt 0) {
+        $lines.Add('FAIL the host launch functions changed, so the account check and approval mode probes must pass on the candidate: ' + ($missing -join '; ') + '. Run each probe with -Candidate naming the reviewed package, then run the full checks again.')
+
+        return [pscustomobject]@{ Passed = $false; Lines = $lines.ToArray() }
+    }
+    $lines.Add('PASS the host launch functions changed, and the probe records of the candidate pass: ' + ($used -join ', '))
+
+    return [pscustomobject]@{ Passed = $true; Lines = $lines.ToArray() }
+}
+
 function Get-Dlss5FirstEngineRelease {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$EngineReleases)
 

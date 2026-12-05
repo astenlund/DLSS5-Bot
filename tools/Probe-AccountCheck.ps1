@@ -35,7 +35,9 @@ foreach ($route in @(@('direct', $direct), @('cmd shim', $shim))) {
 }
 $version = (& $direct --version 2>&1 | Out-String).Trim()
 $contractMatches = @($records | Where-Object { -not $_.timed_out -and $_.exit_code -eq 0 -and $_.parsed -and $_.logged_in_kind -ceq 'True' -and $_.email_kind -ceq 'String' }).Count -eq $records.Count
-$output = [ordered]@{ probed_at = (Get-Date).ToUniversalTime().ToString('o'); claude_version = $version; routes = $records; contract_matches_engine = $contractMatches }
+# The candidate's SHA-256 ties the record to the package whose code ran, which the full checks require when the launch functions changed.
+$candidateSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Candidate)))
+$output = [ordered]@{ probed_at = (Get-Date).ToUniversalTime().ToString('o'); candidate_sha256 = $candidateSha256; claude_version = $version; routes = $records; contract_matches_engine = $contractMatches }
 $null = New-Item -ItemType Directory -Force -Path $RecordDirectory
 $path = Join-Path $RecordDirectory ('probe-account-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') + '.json')
 [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $output -Depth 4) + "`r`n", [Text.UTF8Encoding]::new($false))

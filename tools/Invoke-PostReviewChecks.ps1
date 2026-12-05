@@ -3,8 +3,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The release procedure's full checks, run once on the bytes the review cleared: the full candidate suite and its coverage, the interop suite
-# against the release record's interop predecessor, the launch function comparison and the baseline refresh with its comparison when the
-# baseline is a release, and the candidate unchanged at the end. A failure here reopens review, since its fix changes the bytes. When every
+# against the release record's interop predecessor, the host launch evidence (the launch function comparison, or the candidate's own probe
+# records when the launch functions changed) and the baseline refresh with its comparison when the baseline is a release, and the
+# candidate unchanged at the end. A failure here reopens review, since its fix changes the bytes. When every
 # check passes, the candidate suite's per-case results are saved as candidate-results.json for the next release's baseline to start from.
 # Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
@@ -49,10 +50,11 @@ if ($record.baseline.source -ceq 'release') {
         }
         elseif ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($baseline))) -cne $record.baseline.sha256) { throw "$baseline is not the published $($record.baseline.tag)" }
     }
-    & $step 'the launch functions match the baseline''s' {
-        $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Compare-LaunchFunctions.ps1') -Baseline $baseline -Candidate $Package 2>&1 | Out-String)
-        [IO.File]::WriteAllText((Join-Path $folder 'launch-functions.txt'), $text, [Text.UTF8Encoding]::new($false))
-        if ($LASTEXITCODE -ne 0) { throw "see $(Join-Path $folder 'launch-functions.txt')" }
+    & $step 'the host launch evidence' {
+        $evidence = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $Package -ProbeDirectory (Join-Path $RecordsRoot 'probes')
+        $path = Join-Path $folder 'launch-evidence.txt'
+        [IO.File]::WriteAllText($path, (($evidence.Lines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+        if (-not $evidence.Passed) { throw "see $path" }
     }
     $baselineOutput = Join-Path $folder 'suite-baseline.txt'
     & $step 'the baseline refresh' {
@@ -70,8 +72,9 @@ if ($record.baseline.source -ceq 'release') {
 else {
     # The first release of the new line, and a successor to releases that all failed, take the legacy fixture as their baseline. Every case of
     # the new line's suite reads the new package format, which the legacy fixture lacks, so a baseline run would fail every case and tell
-    # nothing; the launch functions changed with the renamed variables, so the live host probes run again instead of being carried forward.
-    'NOTE the baseline is the legacy fixture: no baseline run, baseline comparison or launch function comparison; the live host probes must run again'
+    # nothing; the launch functions changed with the renamed variables, so the live host probes run again before review instead of being
+    # carried forward. The author judges those runs, as no comparison exists here for the probe records to stand in for.
+    'NOTE the baseline is the legacy fixture: no baseline run, baseline comparison or launch function comparison; the live host probes must run again before review'
 }
 & $step 'the candidate is unchanged' { if ((& $hash) -cne $record.package_sha256) { throw 'the package changed during the checks' } }
 & $step 'the suite inputs are unchanged' {
