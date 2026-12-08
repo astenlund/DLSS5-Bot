@@ -85,6 +85,7 @@ Invoke-Dlss5Case 'host-model precedence preserves model text and process handoff
         return $null
     }
     try {
+        # The engine no longer reads the retired DLSS5_AGENT, so an invalid value there must not change the agent it selects.
         $env:DLSS5_AGENT = 'retired-invalid-value'
         $env:PLURI_BOT_AGENT_HOST = 'claude'
         $env:PLURI_BOT_CODEX_MODEL = 'environment-model'
@@ -167,7 +168,6 @@ Invoke-Dlss5Case 'host-model wrapper transports flags with prompt-file and renam
     $environment = @{
         LOCALAPPDATA = $fixture.LocalAppData
         PLURI_BOT_AGENT_HOST = 'missing'
-        DLSS5_AGENT = 'missing'
         PLURI_BOT_CLAUDE_MODEL = 'environment-model'
         DLSS5_TEST_MODEL_OUTPUT = $outputPath
         HTTPS_PROXY = 'http://127.0.0.1:9'

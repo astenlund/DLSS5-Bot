@@ -705,7 +705,7 @@ Invoke-Dlss5Case 'configure default host prompt appears only after the earlier l
     $started = Join-Path $fixture.StubRoot 'started.txt'
     # No launch argument, environment variable, machine config or seed names a host; only the stub Claude Code is on PATH.
     $pwsh = Split-Path -Parent (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
-    $environment = @{ PLURI_BOT_AGENT_HOST = $null; DLSS5_AGENT = $null; PATH = ($fixture.StubRoot + ';' + $pwsh + ';' + [Environment]::GetFolderPath('System')); DLSS5_TEST_STARTED_PATH = $started }
+    $environment = @{ PLURI_BOT_AGENT_HOST = $null; PATH = ($fixture.StubRoot + ';' + $pwsh + ';' + [Environment]::GetFolderPath('System')); DLSS5_TEST_STARTED_PATH = $started }
     $prompt = 'PLURI_BOT_AGENT_HOST is unset'
     $bin = Join-Path $fixture.Game 'bin'
     $saved = Join-Path $fixture.Root 'bin-saved'
