@@ -205,9 +205,9 @@ function Restore-Dlss5ConsoleDelegation {
 
 # Only one runner may own the delegation record. A record found while holding this mutex can only come from a run
 # that was killed or whose restoration failed, so restoring it is safe; a live run makes this runner refuse to start.
-# The mutex keeps its name from before the rename because Pluri-Bot's runner takes the same one, so a suite run in either repository
-# excludes a run in the other while either changes the console host setting.
-$runnerMutex = [Threading.Mutex]::new($false, 'Local\DLSS5-ADDER-SUITE-RUNNER')
+# Pluri-Bot's runner takes the mutex of the same name, so a suite run in either repository excludes a run in the other while either
+# changes the console host setting.
+$runnerMutex = [Threading.Mutex]::new($false, 'Local\PLURI-BOT-SUITE-RUNNER')
 try { $owned = $runnerMutex.WaitOne(0) }
 catch [Threading.AbandonedMutexException] { $owned = $true }
 if (-not $owned) { throw 'Another suite run is live; wait for it to finish. Never start a second runner.' }
