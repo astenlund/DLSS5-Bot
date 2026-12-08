@@ -14,6 +14,12 @@ Capture shorthand: name the refactor, describe the current smell in a sentence o
 
 **After adding a new entry, run `/nightshift:ready`** from the repo root to confirm it parses as a quick-wins work item against the real grammar in `skills/ready/ready.js`. Quick wins carry neither a `**Requires:**` nor an `**External:**` line, and ready reports one written on a quick win as a notice; the other failure mode to catch is an entry that doesn't parse as a `- ` bullet or `###` heading (ready reports it as a prose-only-section notice) while you can still fix it in the same session.
 
+## Repository history
+
+### Expunge machine-local material from the Git history
+
+On 2026-12-09 the commit "docs(research): untrack the model note's machine-local evidence" removed `research/2026-10-21-neural-model-local-evidence.txt` and the details of the author's machine from `research/2026-10-21-neural-model-selection.md`, and the commit "docs(records): untrack the records written from the author's machine" removed `records/v1-1.md`, `records/import.md` and `records/import-expected-differences.txt`, because that material describes the author's machine. Copies of all of it sit in the LocalAppData archive. All of it is still in this public repository's history, the research files from commit 510f86d on, including the commit that the release tag `v1-1` marks. Removing them from history means rewriting every commit since then, for example with `git filter-repo`, and force-pushing `main`. The rewrite changes every later commit hash, so it also has to settle three things first. The tag `v1-1` either stays on its old commit, which keeps the material reachable through the tag, or moves to the rewritten commit, which no longer matches the `commit` that `records/releases/v1-1.json` names or the commit the release workflow built from. The commit hashes that durable text cites, such as the history bullets in `.nightshift/*_HISTORY.md`, `records/` and Pluri-Bot's notes and records, stop resolving unless they are rewritten too. GitHub can keep serving the old commits by hash until its caches expire, so a complete removal may also need GitHub support. Before starting, decide whether the rewrite should also cover other passages written from the author's machine that are still tracked. Raised on 2026-12-09, when the user asked to keep machine-specific material out of tracked files.
+
 ## Legacy line
 
 ### Retire what remains of the legacy line
