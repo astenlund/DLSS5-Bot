@@ -298,7 +298,13 @@ function Get-Dlss5PublicationRefusals {
     if ($Candidate.PackageFile -cne $script:Dlss5PackageName) { $refusals.Add("The candidate's mission declares the file name $($Candidate.PackageFile), not $script:Dlss5PackageName.") }
     if ($null -ne $Candidate.Mark) { $refusals.Add("The candidate carries the $($Candidate.Mark) build mark, which no release carries.") }
     if ($Candidate.Version -ne $pair.Engine -or $Candidate.MissionVersion -ne $pair.Mission) { $refusals.Add("The candidate embeds v$($Candidate.Version)-$($Candidate.MissionVersion), not the pair its tag $Tag names.") }
-    if ($Candidate.Sha256 -cne $Record.package_sha256 -or $Candidate.EngineSha256 -cne $Record.engine_sha256 -or $Candidate.MissionSha256 -cne $Record.mission_sha256) { $refusals.Add("The candidate's SHA-256 $($Candidate.Sha256) is not the reviewed candidate the release record names, $($Record.package_sha256).") }
+    # Name each hash that differs, so the author can tell which field of the record, if any, to correct.
+    $differing = @(
+        foreach ($field in @(@('package', $Candidate.Sha256, $Record.package_sha256), @('engine', $Candidate.EngineSha256, $Record.engine_sha256), @('mission', $Candidate.MissionSha256, $Record.mission_sha256))) {
+            if ($field[1] -cne $field[2]) { "its $($field[0]) SHA-256 is $($field[1]), but the record's $($field[0])_sha256 is $($field[2])" }
+        }
+    )
+    if ($differing.Count -gt 0) { $refusals.Add("The candidate is not the reviewed candidate the release record names: $($differing -join '; ').") }
     # The engine must be the pinned engine of a tagged Pluri-Bot release whose published engine file has that hash.
     if ($null -eq $EngineReleases) { $refusals.Add("Pluri-Bot's release listing could not be read, so the candidate's engine cannot be checked.") }
     else {

@@ -229,8 +229,22 @@ Invoke-Dlss5Case 'publication checks accept the first release and later pairs an
     # A candidate that is not the reviewed one, or whose tag names another pair, is refused whatever the listing holds.
     $record = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne) -Tag 'v1-1'
     $pin = [pscustomobject]@{ engine_version = 1; pluri_bot_tag = 'v1'; engine_sha256 = ('e' * 64) }
-    $other = @(Get-Dlss5PublicationRefusals -Tag 'v1-1' -Candidate (New-Dlss5PublicationCandidate -Sha256 ('3' * 64)) -Record $record -Pin $pin -Releases @() -Records @{} -EngineReleases $engines)
-    Assert-Dlss5True ($other.Count -eq 1 -and $other[0].Contains('is not the reviewed candidate the release record names')) "A candidate other than the reviewed one was not refused for it: $($other -join ' | ')"
+    # The refusal names each hash that differs, with the candidate's and the record's value, and no hash that matches. A wrong engine or
+    # mission hash in the record leaves the candidate's engine on the pin, so the pinned-engine refusal stays silent.
+    $mismatches = [ordered]@{
+        package = @{ Candidate = (New-Dlss5PublicationCandidate -Sha256 ('3' * 64)); Record = $record; Candidate256 = ('3' * 64); Record256 = ('c' * 64) }
+        engine = @{ Candidate = $engineOne; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne -Fields @{ engine_sha256 = ('7' * 64) }) -Tag 'v1-1'); Candidate256 = ('e' * 64); Record256 = ('7' * 64) }
+        mission = @{ Candidate = $engineOne; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne -Fields @{ mission_sha256 = ('8' * 64) }) -Tag 'v1-1'); Candidate256 = ('a' * 64); Record256 = ('8' * 64) }
+    }
+    foreach ($name in $mismatches.Keys) {
+        $row = $mismatches[$name]
+        $other = @(Get-Dlss5PublicationRefusals -Tag 'v1-1' -Candidate $row.Candidate -Record $row.Record -Pin $pin -Releases @() -Records @{} -EngineReleases $engines)
+        Assert-Dlss5True ($other.Count -eq 1 -and $other[0].Contains('is not the reviewed candidate the release record names')) "A candidate whose $name hash differs from the record was not refused for it alone: $($other -join ' | ')"
+        Assert-Dlss5True $other[0].Contains("its $name SHA-256 is $($row.Candidate256), but the record's $($name)_sha256 is $($row.Record256)") "The refusal did not name the differing $name hash with both values: $($other[0])"
+        foreach ($matching in @($mismatches.Keys | Where-Object { $_ -cne $name })) {
+            Assert-Dlss5True (-not $other[0].Contains("its $matching SHA-256")) "The refusal for a differing $name hash also named the matching $matching hash: $($other[0])"
+        }
+    }
     $mismatch = @(Get-Dlss5PublicationRefusals -Tag 'v1-2' -Candidate $engineOne -Record $record -Pin $pin -Releases @() -Records @{} -EngineReleases $engines)
     Assert-Dlss5True (@($mismatch | Where-Object { $_.Contains('not the pair its tag v1-2 names') }).Count -eq 1) "A tag of another pair was not refused for it: $($mismatch -join ' | ')"
     # The checks read the real candidate's identity as the build writes it, unmarked, on its own pinned engine.
