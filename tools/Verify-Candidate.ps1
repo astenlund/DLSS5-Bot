@@ -9,8 +9,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The release procedure's verification of a candidate, before its tests and review: the package's bytes and identity, its engine, this
-# repository's text files with the release record, the parse of the payload, the canonical slot's guard and, when the baseline is a release,
-# prompt parity with it. Every check runs, and each prints PASS or FAIL; the script exits 1 when any fails. The release record must already
+# repository's text files with the release record, the parse of the payload, the canonical slot's guard and prompt
+# parity with the baseline release. Every check runs, and each prints PASS or FAIL; the script exits 1 when any fails. The release record must already
 # name the candidate's hashes, which the review then clears and the tag later fixes.
 # By default the engine check requires the pinned engine of the release record's Pluri-Bot release. Tree mode, which -PluriBotTree and
 # -ReleaseCandidate select together for a package built from an unreleased engine, replaces it: the tree's HEAD must be the release-candidate

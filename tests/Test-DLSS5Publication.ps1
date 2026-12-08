@@ -14,7 +14,7 @@ function New-Dlss5PublicationCandidate {
 function New-Dlss5ReleaseRecordText {
     param([Parameter(Mandatory)]$Candidate, [hashtable]$Fields = @{})
 
-    # The release record a tagged commit holds for the candidate, with the baseline v1-1's record holds unless fields replace it.
+    # The release record a tagged commit holds for the candidate, with the baseline that v1-1's record holds unless fields replace it.
     $record = [ordered]@{
         schema = 1
         tag = 'v' + $Candidate.Version + '-' + $Candidate.MissionVersion
@@ -168,7 +168,6 @@ function New-Dlss5ReleaseListingAnswer {
 }
 
 Invoke-Dlss5Case 'publication checks accept later pairs and refuse each broken rule with its own reason' {
-    $engineOne = New-Dlss5PublicationCandidate
     $engines = @([pscustomobject]@{ tag = 'legacy-v67'; draft = $false; engine_sha256 = $null }, [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64) })
     $published = { param([string[]]$Tags) ,@($Tags | ForEach-Object { [pscustomobject]@{ tag = $_; draft = $false } }) }
     $recordOf = { param($Candidate, [hashtable]$Outcomes = @{ readback = 'fail' }) ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $Candidate -Fields @{ outcomes = $Outcomes }) -Tag ('v' + $Candidate.Version + '-' + $Candidate.MissionVersion) }

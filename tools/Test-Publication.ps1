@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 # publish workflow on the draft's asset, under its exclusive concurrency group: the package is the reviewed candidate the tagged commit's
 # release record names, its mission declares DLSS5-Bot.cmd, it carries no mark, its engine is the pinned engine of a published Pluri-Bot
 # release, its pair is higher than every published pair, and it reuses no mission version with another mission. Release listings are read
-# through gh, and a listing that cannot be read, or one that holds no published release, refuses. Prints each refusal and exits 1 when there is any, 0 when the release may go on.
+# through gh, and a listing that cannot be read, or one that holds no published release, refuses. Prints each refusal and exits 1 when
+# there is any, 0 when the release may go on.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
