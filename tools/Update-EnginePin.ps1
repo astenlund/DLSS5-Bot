@@ -4,7 +4,9 @@ param(
     # A folder already holding the release's engine.cmd and engine.cmd.sha256, as a download writes them, with -Commit naming the tag's commit:
     # checks and pins those files without calling the network.
     [string]$FromDirectory = '',
-    [string]$Commit = ''
+    [string]$Commit = '',
+    # The repository whose mission the check assembles and whose engine/ the pin is written to; the suite points it at a scratch copy.
+    [string]$Root = (Join-Path $PSScriptRoot '..')
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -13,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 # to match, the file to be an engine form and a package the engine assembles from it to carry the file's SHA-256 as its engine hash, reads
 # the engine version from it and the commit from the tag, and rewrites the vendored engine and its pin together, so an engine update is
 # one reviewable commit. Nothing is written until every check has passed.
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$root = [IO.Path]::GetFullPath($Root)
 # Pluri-Bot tags its engine releases v<engine>. The imported legacy-v67 engine has no assembly of its own, so it cannot be pinned again.
 if ($Tag -cnotmatch '^v[1-9][0-9]*$') { throw "Not a Pluri-Bot engine release tag: $Tag" }
 $work = Join-Path $root ('.tmp\pin-' + [Guid]::NewGuid().ToString('N'))

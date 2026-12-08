@@ -1942,13 +1942,21 @@ Invoke-Dlss5Case 'package pin update refuses a release whose tag names another e
     $form = ConvertTo-PluriBotEngineFormBytes $script:CandidateBytes
     [IO.File]::WriteAllBytes((Join-Path $download 'engine.cmd'), $form)
     [IO.File]::WriteAllText((Join-Path $download 'engine.cmd.sha256'), [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($form)) + "  engine.cmd`n")
+    # The tool runs against a scratch copy of this repository's mission and engine files, so a regression that wrote the pin cannot reach the
+    # working checkout.
     $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $before = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
+    $root = Join-Path $script:ScratchRoot 'package-pin-root'
+    $null = New-Item -ItemType Directory -Force (Join-Path $root 'engine')
+    Copy-Item -LiteralPath (Join-Path $repository 'mission-dlss5') -Destination (Join-Path $root 'mission-dlss5') -Recurse
+    foreach ($name in @('engine.cmd', 'pin.json')) { Copy-Item -LiteralPath (Join-Path $repository "engine\$name") -Destination (Join-Path $root "engine\$name") }
+    $hashes = { param([string]$Base) @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $Base $_)))) } }
+    $checkoutBefore = & $hashes $repository
+    $scratchBefore = & $hashes $root
     $tag = 'v' + ($script:CandidateVersion + 1)
-    $text = ConvertTo-Dlss5UnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) 2>&1 | Out-String)
+    $text = ConvertTo-Dlss5UnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) -Root $root 2>&1 | Out-String)
     Assert-Dlss5True ($LASTEXITCODE -ne 0 -and $text.Contains("Release $tag carries engine version $($script:CandidateVersion), not the version its tag names.")) "The pin update did not refuse the tag for its version: $text"
-    $after = @('engine\engine.cmd', 'engine\pin.json') | ForEach-Object { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $repository $_)))) }
-    Assert-Dlss5Equal ($after -join ',') ($before -join ',') 'The refused pin update changed the vendored engine or its pin.'
+    Assert-Dlss5Equal ((& $hashes $root) -join ',') ($scratchBefore -join ',') 'The refused pin update changed the vendored engine or its pin.'
+    Assert-Dlss5Equal ((& $hashes $repository) -join ',') ($checkoutBefore -join ',') 'The pin update touched the working checkout instead of the root it was given.'
 }
 
 Invoke-Dlss5Case 'package diagnosis startup with unavailable shared paths accepts the engine entry it derives' {
