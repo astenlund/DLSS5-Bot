@@ -350,6 +350,27 @@ Invoke-Dlss5Case 'a pending offer of the release''s mission is taken onto a loca
     Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Copy + '.bkp')) -Right $bytes) 'Take of the offered mission did not keep the edited file as the .bkp.'
 }
 
+Invoke-Dlss5Case 'acknowledging an update on a local engine keeps the copy''s own release and its published mission, whichever choice the box takes' {
+    # A local engine that recorded the release it applied, with an update waiting in the what's-changed box. If acknowledgement dropped the
+    # own release, the engine would offer that release again on a copy that already applied it.
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $script:CandidateIdentity.MissionSha256; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $bytes = New-Dlss5PackageVariant -Bytes (New-Dlss5LocalEngineBytes $script:CandidateBytes) -State (New-Dlss5StateLines -OwnRelease $script:CandidatePair -ReleaseMissionHash $script:CandidateIdentity.MissionSha256 -Update $update)
+    $before = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict
+    Assert-Dlss5True ($before.Mark -ceq 'local' -and $null -ne $before.State.Update -and $before.State.OwnRelease -ceq $script:CandidatePair) 'The fixture is not a local engine with an own release and a pending update.'
+    foreach ($accept in @($false, $true)) {
+        $after = Invoke-Dlss5PackageInteraction -Name ('local-ack-own-release-' + $(if ($accept) { 'arm' } else { 'keep' })) -Bytes $bytes -Action {
+            param($PackagePath)
+            $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
+            Invoke-PluriBotBoxChoice -Path $PackagePath -Accept $accept
+
+            return Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath)) -Strict
+        }
+        $choice = if ($accept) { 're-arm' } else { 'keep disarmed' }
+        Assert-Dlss5True ($null -eq $after.State.Update -and $after.State.Armed -eq $accept) "The box choice $choice did not acknowledge the update with the chosen arming."
+        Assert-Dlss5True ($after.State.OwnRelease -ceq $script:CandidatePair -and $after.State.ReleaseMissionHash -ceq $script:CandidateIdentity.MissionSha256) "The box choice $choice dropped the copy's own release or its published mission: $($after.State.OwnRelease) $($after.State.ReleaseMissionHash)"
+    }
+}
+
 Invoke-Dlss5Case 'a newer release over a local engine is kept unasked, then kept and recorded, then taken with the engine backup' {
     $take = New-Dlss5LocalTakeFixture -Name 'local-take-keep'
     $fixture = $take.Store
