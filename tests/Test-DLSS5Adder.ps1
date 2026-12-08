@@ -3459,6 +3459,29 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Get-PluriBotEngineBackupPath $fixture.Updater))) -Right $localPackage) 'The session changed the engine backup.'
     }
 
+    Invoke-Dlss5Case 'isolated non-git launch after a Take that kept the engine backup does not report the backup' {
+        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-session-engine-backup' -StubBody @(
+            'copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%DLSS5_TEST_PROMPT_CAPTURE_PATH%" >nul',
+            'echo stray>"%DLSS5_TEST_STRAY_PATH%"'
+        )
+        $promptCapture = Join-Path $fixture.StubRoot 'prompt.txt'
+        # The copy as a Take over a local engine leaves it: the release as the updater, and the local package kept as the engine backup.
+        $releaseBytes = [IO.File]::ReadAllBytes($fixture.Updater)
+        $release = Get-PluriBotBootstrapIdentity -Bytes $releaseBytes
+        $state = New-Dlss5StateLines -Armed $true -OwnRelease (Get-PluriBotPairKey $release) -ReleaseMissionHash $release.MissionSha256
+        $localPackage = New-Dlss5PackageVariant -Bytes (New-Dlss5LocalEngineBytes $releaseBytes) -State $state
+        $backup = Get-PluriBotEngineBackupPath $fixture.Updater
+        [IO.File]::WriteAllBytes($backup, $localPackage)
+        $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Environment @{ DLSS5_TEST_PROMPT_CAPTURE_PATH = $promptCapture; DLSS5_TEST_STRAY_PATH = (Join-Path $fixture.Game 'stray.txt') }
+        Assert-Dlss5True (Test-Path -LiteralPath $promptCapture -PathType Leaf) "The session beside the engine backup did not reach the agent: $($process.StandardError) $($process.StandardOutput)"
+        $promptText = [IO.File]::ReadAllText($promptCapture, [Text.UTF8Encoding]::new($false, $true))
+        Assert-Dlss5True ([regex]::IsMatch($promptText, '(?m)^session_snapshot_status: captured\r?$')) 'The session outside Git did not capture a session snapshot.'
+        # The stray file shows that the end-of-session listing ran, so the backup's absence from it is the snapshot leaving the backup out.
+        Assert-Dlss5True $process.StandardOutput.Contains('?? stray.txt') "End-of-session listing did not report the stray file: $($process.StandardOutput)"
+        Assert-Dlss5True (-not $process.StandardOutput.Contains('DLSS5-Bot.cmd.engine.bkp')) "End-of-session listing reported the engine backup as a game change: $($process.StandardOutput)"
+        Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($backup)) -Right $localPackage) 'The session changed the engine backup.'
+    }
+
     Invoke-Dlss5Case 'isolated legacy notes filename stops with rename guidance' {
         # Either earlier name stops the launch with a rename instruction, a git mv where Git tracks the file, and notes files side by side
         # stop it until the user resolves them; none of these launches writes the game notes.
