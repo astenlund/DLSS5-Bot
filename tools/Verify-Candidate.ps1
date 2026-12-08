@@ -92,15 +92,9 @@ if ($null -ne $record.last_published) { $published += $record.last_published.tag
 $published += @($record.failed_predecessors | ForEach-Object { $_.tag })
 $baselineRefusals = @(Get-Dlss5BaselineRefusals -Record $record -Records $records -Published @($published | Sort-Object -Unique))
 & $check 'the release record names the required baseline and interop predecessor' ($baselineRefusals.Count -eq 0) ($baselineRefusals -join ' ')
-# The baseline's bytes: the fixture, or the release, which the baseline suite reads from the path its release-records folder keeps.
-if ($record.baseline.source -ceq 'fixture') {
-    $baseline = Join-Path $repository $record.baseline.path
-    & $check 'the fixture baseline has the release record''s SHA-256' ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($baseline))) -ceq $record.baseline.sha256)
-    # The first release of the new line renames the mission's identifiers throughout, so prompt parity with the legacy fixture would list
-    # nearly every line; its review covers the prompt instead.
-    'NOTE prompt parity is not checked against the legacy fixture baseline'
-}
-else {
+# The baseline release's bytes, which the baseline suite reads from the path its release-records folder keeps. A record whose baseline is
+# not a release has already failed the baseline check above, so it names no bytes to obtain.
+if ($record.baseline.source -ceq 'release') {
     $folder = Join-Path $RecordsRoot $Tag
     $baseline = Join-Path $folder 'baseline.cmd'
     $fetch = ''

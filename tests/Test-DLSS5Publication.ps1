@@ -14,7 +14,7 @@ function New-Dlss5PublicationCandidate {
 function New-Dlss5ReleaseRecordText {
     param([Parameter(Mandatory)]$Candidate, [hashtable]$Fields = @{})
 
-    # The release record a tagged commit holds for the candidate, with the first release's baseline unless fields replace it.
+    # The release record a tagged commit holds for the candidate, with the baseline v1-1's record holds unless fields replace it.
     $record = [ordered]@{
         schema = 1
         tag = 'v' + $Candidate.Version + '-' + $Candidate.MissionVersion
@@ -167,54 +167,50 @@ function New-Dlss5ReleaseListingAnswer {
     return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
 }
 
-Invoke-Dlss5Case 'publication checks accept the first release and later pairs and refuse each broken rule with its own reason' {
+Invoke-Dlss5Case 'publication checks accept later pairs and refuse each broken rule with its own reason' {
     $engineOne = New-Dlss5PublicationCandidate
-    $engines = @([pscustomobject]@{ tag = 'legacy-v67'; draft = $false; engine_sha256 = $null; readback = $null; superseded = $false }, [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = 'pass'; superseded = $false })
+    $engines = @([pscustomobject]@{ tag = 'legacy-v67'; draft = $false; engine_sha256 = $null }, [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64) })
     $published = { param([string[]]$Tags) ,@($Tags | ForEach-Object { [pscustomobject]@{ tag = $_; draft = $false } }) }
     $recordOf = { param($Candidate, [hashtable]$Outcomes = @{ readback = 'fail' }) ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $Candidate -Fields @{ outcomes = $Outcomes }) -Tag ('v' + $Candidate.Version + '-' + $Candidate.MissionVersion) }
+    $passed = @{ readback = 'pass'; live_check = 'pass' }
+    # A successor's record names the release it was prepared after as the last published one, and the latest release that passed both
+    # checks as its baseline and interop predecessor.
+    $after = { param([string]$Last, [string]$LastSha256, [string]$Base = $Last, [string]$BaseSha256 = $LastSha256) @{ last_published = [ordered]@{ tag = $Last; sha256 = $LastSha256 }; baseline = [ordered]@{ source = 'release'; tag = $Base; sha256 = $BaseSha256 }; interop_predecessor = [ordered]@{ tag = $Base; sha256 = $BaseSha256 } } }
     $one = New-Dlss5PublicationCandidate -Sha256 ('1' * 64)
     $oneRecord = @{ 'v1-1' = (& $recordOf $one) }
-    $onePassed = @{ 'v1-1' = (& $recordOf $one @{ readback = 'pass'; live_check = 'pass' }) }
+    $onePassed = @{ 'v1-1' = (& $recordOf $one $passed) }
     $oneUnrecorded = @{ 'v1-1' = (& $recordOf $one @{ readback = 'pass' }) }
     $two = New-Dlss5PublicationCandidate -Mission 2 -MissionSha256 ('d' * 64) -Sha256 ('2' * 64)
+    $successor = { param([hashtable]$Overrides = @{}) $arguments = @{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('2' * 64) }; foreach ($key in $Overrides.Keys) { $arguments[$key] = $Overrides[$key] }; New-Dlss5PublicationCandidate @arguments }
     $twoFailedLive = & $recordOf $two @{ readback = 'pass'; live_check = 'fail' }
-    # A successor's record names the release it was prepared after as the last published one.
     $afterOne = @{ last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) } }
-    $fromOne = @{ last_published = $afterOne.last_published; baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }; interop_predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) } }
+    $fromOne = & $after 'v1-1' ('1' * 64)
     $afterTwo = @{ last_published = [ordered]@{ tag = 'v1-2'; sha256 = ('2' * 64) } }
-    $fromOneAfterTwo = @{ last_published = $afterTwo.last_published; baseline = $fromOne.baseline; interop_predecessor = $fromOne.interop_predecessor }
-    # The engine releases of a line whose first engine release was superseded, by a failed readback or a later defect, before any DLSS release.
+    $fromOneAfterTwo = & $after 'v1-2' ('2' * 64) 'v1-1' ('1' * 64)
+    $afterOneOnly = @{ Releases = (& $published @('v1-1')); Records = $onePassed; Fields = $fromOne }
     $engineTwo = New-Dlss5PublicationCandidate -Engine 2 -EngineSha256 ('f' * 64)
-    $failedReadback = @($engines[0], [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = 'fail'; superseded = $false }, [pscustomobject]@{ tag = 'v2'; draft = $false; engine_sha256 = ('f' * 64); readback = 'pass'; superseded = $false })
-    $laterDefect = @($engines[0], [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = 'pass'; superseded = $true }, $failedReadback[2])
+    $enginesTwo = @($engines[0], $engines[1], [pscustomobject]@{ tag = 'v2'; draft = $false; engine_sha256 = ('f' * 64) })
     $rows = [ordered]@{
-        'the first release v1-1' = @{ Candidate = $engineOne; Releases = @(); Engines = $engines; Refusal = '' }
-        'the first release with a draft of itself listed' = @{ Candidate = $engineOne; Releases = @([pscustomobject]@{ tag = 'v1-1'; draft = $true }); Engines = $engines; Refusal = '' }
-        'v2-1 first after a v1 that failed its readback' = @{ Candidate = $engineTwo; Releases = @(); Engines = $failedReadback; Refusal = '' }
-        'v2-1 first after a v1 superseded for a later defect' = @{ Candidate = $engineTwo; Releases = @(); Engines = $laterDefect; Refusal = '' }
-        'v1-1 first on a superseded v1' = @{ Candidate = $engineOne; Releases = @(); Engines = $laterDefect; Refusal = 'takes the engine of the first Pluri-Bot release that passed its readback and was not superseded, v2, not v1.' }
-        'a first release of mission version 2' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 2); Releases = @(); Engines = $engines; Refusal = 'The first release of the new line has mission version 1, not 2.' }
         'a mission-only successor' = @{ Candidate = $two; Releases = (& $published @('v1-1')); Records = $onePassed; Engines = $engines; Refusal = ''; Fields = $fromOne }
         'a successor keeping the fixture after a release that passed both checks' = @{ Candidate = $two; Releases = (& $published @('v1-1')); Records = $onePassed; Engines = $engines; Refusal = 'The baseline and interop predecessor must name v1-1'; Fields = $afterOne }
-        'a successor taking a release whose readback failed as its baseline' = @{ Candidate = $two; Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $engines; Refusal = 'No published release passed both its readback and its live check'; Fields = $fromOne }
+        'a successor taking a release whose readback failed as its baseline' = @{ Candidate = $two; Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $engines; Refusal = 'No published release passed both its readback and its live check, so no baseline can be chosen.'; Fields = $fromOne }
         'a successor taking the last passing release after a failed live check' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v1-1', 'v1-2')); Records = @{ 'v1-1' = $onePassed['v1-1']; 'v1-2' = $twoFailedLive }; Engines = $engines; Refusal = ''; Fields = $fromOneAfterTwo }
         'a successor with an unresolved release behind a failed live check' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v1-1', 'v1-2')); Records = @{ 'v1-1' = $oneUnrecorded['v1-1']; 'v1-2' = $twoFailedLive }; Engines = $engines; Refusal = 'The published release v1-1 has an incomplete readback or live check outcome'; Fields = $afterTwo }
-        'an engine-only successor keeping the mission' = @{ Candidate = $engineTwo; Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $failedReadback; Refusal = ''; Fields = $afterOne }
+        'an engine-only successor keeping the mission' = @{ Candidate = $engineTwo; Releases = (& $published @('v1-1')); Records = $onePassed; Engines = $enginesTwo; Refusal = ''; Fields = $fromOne }
         'a release equal in both halves' = @{ Candidate = (New-Dlss5PublicationCandidate -Sha256 ('2' * 64)); Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $engines; Refusal = 'Release v1-1 is already published; a published pair is never reused.' }
-        'a release lower in the mission half' = @{ Candidate = $engineTwo; Releases = (& $published @('v1-2')); Records = @{ 'v1-2' = (& $recordOf (New-Dlss5PublicationCandidate -Mission 2)) }; Engines = $failedReadback; Refusal = 'Release v2-1 is not higher than v1-2, the highest pair published'; Fields = @{ last_published = [ordered]@{ tag = 'v1-2'; sha256 = ('c' * 64) } } }
-        'a release lower in the engine half' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v2-2')); Records = @{ 'v2-2' = (& $recordOf (New-Dlss5PublicationCandidate -Engine 2 -Mission 2 -EngineSha256 ('f' * 64))) }; Engines = $engines; Refusal = 'Release v1-3 is not higher than v2-2, the highest pair published'; Fields = @{ last_published = [ordered]@{ tag = 'v2-2'; sha256 = ('c' * 64) } } }
-        'a reused mission version' = @{ Candidate = (New-Dlss5PublicationCandidate -Engine 2 -EngineSha256 ('f' * 64) -MissionSha256 ('d' * 64)); Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $failedReadback; Refusal = 'Mission version 1 was published by v1-1 with another mission.'; Fields = $afterOne }
-        'a published release without a record' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 2); Releases = (& $published @('v1-1')); Engines = $engines; Refusal = 'The published release v1-1 has no release record'; Fields = $afterOne }
-        'a stale last published release' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v1-1', 'v1-2')); Records = @{ 'v1-1' = (& $recordOf $one); 'v1-2' = (& $recordOf (New-Dlss5PublicationCandidate -Mission 2)) }; Engines = $engines; Fields = $afterOne; Refusal = 'last published release, v1-1, is not v1-2 with the SHA-256 its record names' }
-        'the last published tag with another hash' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 2); Releases = (& $published @('v1-1')); Records = $oneRecord; Engines = $engines; Fields = @{ last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('2' * 64) } }; Refusal = 'last published release, v1-1, is not v1-1 with the SHA-256 its record names' }
-        'a first release naming a last published release' = @{ Candidate = $engineOne; Releases = @(); Engines = $engines; Fields = $afterOne; Refusal = 'names v1-1 as the last published release, but none is published.' }
-        'v2-1 first while v1''s readback is not recorded' = @{ Candidate = $engineTwo; Releases = @(); Engines = @($engines[0], [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = $null; superseded = $false }, $failedReadback[2]); Refusal = 'the release v1 has no readback recorded as passed or failed.' }
-        'an unreadable release listing' = @{ Candidate = $engineOne; Releases = $null; Engines = $engines; Refusal = "DLSS5-Bot's release listing could not be read." }
-        'an unreadable engine listing' = @{ Candidate = $engineOne; Releases = @(); Engines = $null; Refusal = "Pluri-Bot's release listing could not be read" }
-        'an engine that is not the pinned release''s' = @{ Candidate = (New-Dlss5PublicationCandidate -EngineSha256 ('9' * 64)); Releases = @(); Engines = $engines; Refusal = "The candidate's engine is not the pinned engine of the published Pluri-Bot release v1." }
-        'the engine mark' = @{ Candidate = (New-Dlss5PublicationCandidate -Mark 'dev'); Releases = @(); Engines = $engines; Refusal = 'carries the dev build mark' }
-        'the local mark' = @{ Candidate = (New-Dlss5PublicationCandidate -Mark 'local'); Releases = @(); Engines = $engines; Refusal = 'carries the local build mark' }
-        'another declared file name' = @{ Candidate = (New-Dlss5PublicationCandidate -PackageFile 'Other.cmd'); Releases = @(); Engines = $engines; Refusal = "The candidate's mission declares the file name Other.cmd, not DLSS5-Bot.cmd." }
+        'a release lower in the mission half' = @{ Candidate = $engineTwo; Releases = (& $published @('v1-2')); Records = @{ 'v1-2' = (& $recordOf (New-Dlss5PublicationCandidate -Mission 2) $passed) }; Engines = $enginesTwo; Refusal = 'Release v2-1 is not higher than v1-2, the highest pair published'; Fields = (& $after 'v1-2' ('c' * 64)) }
+        'a release lower in the engine half' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v2-2')); Records = @{ 'v2-2' = (& $recordOf (New-Dlss5PublicationCandidate -Engine 2 -Mission 2 -EngineSha256 ('f' * 64)) $passed) }; Engines = $engines; Refusal = 'Release v1-3 is not higher than v2-2, the highest pair published'; Fields = (& $after 'v2-2' ('c' * 64)) }
+        'a reused mission version' = @{ Candidate = (New-Dlss5PublicationCandidate -Engine 2 -EngineSha256 ('f' * 64) -MissionSha256 ('d' * 64)); Releases = (& $published @('v1-1')); Records = $onePassed; Engines = $enginesTwo; Refusal = 'Mission version 1 was published by v1-1 with another mission.'; Fields = $fromOne }
+        'a published release without a record' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 2); Releases = (& $published @('v1-1')); Engines = $engines; Refusal = 'The published release v1-1 has no release record'; Fields = $fromOne }
+        'a stale last published release' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 3); Releases = (& $published @('v1-1', 'v1-2')); Records = @{ 'v1-1' = $onePassed['v1-1']; 'v1-2' = (& $recordOf (New-Dlss5PublicationCandidate -Mission 2) $passed) }; Engines = $engines; Fields = (& $after 'v1-1' ('1' * 64) 'v1-2' ('c' * 64)); Refusal = 'last published release, v1-1, is not v1-2 with the SHA-256 its record names' }
+        'the last published tag with another hash' = @{ Candidate = (New-Dlss5PublicationCandidate -Mission 2); Releases = (& $published @('v1-1')); Records = $onePassed; Engines = $engines; Fields = (& $after 'v1-1' ('2' * 64) 'v1-1' ('1' * 64)); Refusal = 'last published release, v1-1, is not v1-1 with the SHA-256 its record names' }
+        'a listing that holds only a draft' = @{ Candidate = $two; Releases = @([pscustomobject]@{ tag = 'v1-1'; draft = $true }); Engines = $engines; Fields = $fromOne; Refusal = "DLSS5-Bot's release listing holds no published release" }
+        'an unreadable release listing' = @{ Candidate = $two; Releases = $null; Engines = $engines; Fields = $fromOne; Refusal = "DLSS5-Bot's release listing could not be read." }
+        'an unreadable engine listing' = (@{ Candidate = $two; Engines = $null; Refusal = "Pluri-Bot's release listing could not be read" } + $afterOneOnly)
+        'an engine that is not the pinned release''s' = (@{ Candidate = (& $successor @{ EngineSha256 = ('9' * 64) }); Engines = $engines; Refusal = "The candidate's engine is not the pinned engine of the published Pluri-Bot release v1." } + $afterOneOnly)
+        'the engine mark' = (@{ Candidate = (& $successor @{ Mark = 'dev' }); Engines = $engines; Refusal = 'carries the dev build mark' } + $afterOneOnly)
+        'the local mark' = (@{ Candidate = (& $successor @{ Mark = 'local' }); Engines = $engines; Refusal = 'carries the local build mark' } + $afterOneOnly)
+        'another declared file name' = (@{ Candidate = (& $successor @{ PackageFile = 'Other.cmd' }); Engines = $engines; Refusal = "The candidate's mission declares the file name Other.cmd, not DLSS5-Bot.cmd." } + $afterOneOnly)
     }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($name in $rows.Keys) {
@@ -227,48 +223,41 @@ Invoke-Dlss5Case 'publication checks accept the first release and later pairs an
         Assert-Dlss5True $seen.Add($refusals[0]) "The refusal for $name repeats another refusal: $($refusals[0])"
     }
     # A candidate that is not the reviewed one, or whose tag names another pair, is refused whatever the listing holds.
-    $record = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne) -Tag 'v1-1'
+    $record = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $two -Fields $fromOne) -Tag 'v1-2'
     $pin = [pscustomobject]@{ engine_version = 1; pluri_bot_tag = 'v1'; engine_sha256 = ('e' * 64) }
+    $listing = & $published @('v1-1')
     # The refusal names each hash that differs, with the candidate's and the record's value, and no hash that matches. A wrong engine or
     # mission hash in the record leaves the candidate's engine on the pin, so the pinned-engine refusal stays silent.
     $mismatches = [ordered]@{
-        package = @{ Candidate = (New-Dlss5PublicationCandidate -Sha256 ('3' * 64)); Record = $record; Candidate256 = ('3' * 64); Record256 = ('c' * 64) }
-        engine = @{ Candidate = $engineOne; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne -Fields @{ engine_sha256 = ('7' * 64) }) -Tag 'v1-1'); Candidate256 = ('e' * 64); Record256 = ('7' * 64) }
-        mission = @{ Candidate = $engineOne; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $engineOne -Fields @{ mission_sha256 = ('8' * 64) }) -Tag 'v1-1'); Candidate256 = ('a' * 64); Record256 = ('8' * 64) }
+        package = @{ Candidate = (& $successor @{ Sha256 = ('3' * 64) }); Record = $record; Candidate256 = ('3' * 64); Record256 = ('2' * 64) }
+        engine = @{ Candidate = $two; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $two -Fields ($fromOne + @{ engine_sha256 = ('7' * 64) })) -Tag 'v1-2'); Candidate256 = ('e' * 64); Record256 = ('7' * 64) }
+        mission = @{ Candidate = $two; Record = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $two -Fields ($fromOne + @{ mission_sha256 = ('8' * 64) })) -Tag 'v1-2'); Candidate256 = ('d' * 64); Record256 = ('8' * 64) }
     }
     foreach ($name in $mismatches.Keys) {
         $row = $mismatches[$name]
-        $other = @(Get-Dlss5PublicationRefusals -Tag 'v1-1' -Candidate $row.Candidate -Record $row.Record -Pin $pin -Releases @() -Records @{} -EngineReleases $engines)
+        $other = @(Get-Dlss5PublicationRefusals -Tag 'v1-2' -Candidate $row.Candidate -Record $row.Record -Pin $pin -Releases $listing -Records $onePassed -EngineReleases $engines)
         Assert-Dlss5True ($other.Count -eq 1 -and $other[0].Contains('is not the reviewed candidate the release record names')) "A candidate whose $name hash differs from the record was not refused for it alone: $($other -join ' | ')"
         Assert-Dlss5True $other[0].Contains("its $name SHA-256 is $($row.Candidate256), but the record's $($name)_sha256 is $($row.Record256)") "The refusal did not name the differing $name hash with both values: $($other[0])"
         foreach ($matching in @($mismatches.Keys | Where-Object { $_ -cne $name })) {
             Assert-Dlss5True (-not $other[0].Contains("its $matching SHA-256")) "The refusal for a differing $name hash also named the matching $matching hash: $($other[0])"
         }
     }
-    $mismatch = @(Get-Dlss5PublicationRefusals -Tag 'v1-2' -Candidate $engineOne -Record $record -Pin $pin -Releases @() -Records @{} -EngineReleases $engines)
-    Assert-Dlss5True (@($mismatch | Where-Object { $_.Contains('not the pair its tag v1-2 names') }).Count -eq 1) "A tag of another pair was not refused for it: $($mismatch -join ' | ')"
-    # The checks read the real candidate's identity as the build writes it, unmarked, on its own pinned engine.
+    $mismatch = @(Get-Dlss5PublicationRefusals -Tag 'v1-3' -Candidate $two -Record $record -Pin $pin -Releases $listing -Records $onePassed -EngineReleases $engines)
+    Assert-Dlss5True (@($mismatch | Where-Object { $_.Contains('not the pair its tag v1-3 names') }).Count -eq 1) "A tag of another pair was not refused for it: $($mismatch -join ' | ')"
+    # The checks read the real candidate's identity as the build writes it, unmarked, on its own pinned engine. Its pair may be a published
+    # one, so the listing is left unread, and the only refusal left is the unread listing's.
     $real = Get-PluriBotBootstrapIdentity -Bytes $script:ReleaseBytes -Strict
-    $realEngines = @([pscustomobject]@{ tag = ('v' + $real.Version); draft = $false; engine_sha256 = $real.EngineSha256; readback = 'pass'; superseded = $false })
-    # A first mission version is checked as the first release, a later one as the successor of the release one mission version below it.
-    if ($real.MissionVersion -eq 1) { $realReleases = @(); $realRecords = @{}; $realFields = @{} }
-    else {
-        $before = New-Dlss5PublicationCandidate -Engine $real.Version -Mission ($real.MissionVersion - 1) -EngineSha256 $real.EngineSha256 -Sha256 ('1' * 64)
-        $beforeTag = 'v' + $before.Version + '-' + $before.MissionVersion
-        $realReleases = @([pscustomobject]@{ tag = $beforeTag; draft = $false })
-        $realRecords = @{ $beforeTag = (& $recordOf $before) }
-        $realFields = @{ last_published = [ordered]@{ tag = $beforeTag; sha256 = $before.Sha256 } }
-    }
-    Assert-Dlss5Equal ((Get-Dlss5PublicationOutcome -Candidate $real -Releases $realReleases -Records $realRecords -EngineReleases $realEngines -Fields $realFields) -join ' | ') '' 'The checks refused the real candidate.'
+    $realEngines = @([pscustomobject]@{ tag = ('v' + $real.Version); draft = $false; engine_sha256 = $real.EngineSha256 })
+    Assert-Dlss5Equal ((Get-Dlss5PublicationOutcome -Candidate $real -Releases $null -EngineReleases $realEngines) -join ' | ') "DLSS5-Bot's release listing could not be read." 'The checks refused the real candidate''s identity.'
 }
 
 Invoke-Dlss5Case 'publication of two candidates for the same successor publishes at most one' {
     # The publish workflow reruns the checks of each candidate in turn, in one concurrency group; once the first is published, the second,
     # a candidate for the same pair or for the other half's successor, finds it in the listing and is refused.
-    $engines = @([pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64); readback = 'pass'; superseded = $false }, [pscustomobject]@{ tag = 'v2'; draft = $false; engine_sha256 = ('f' * 64); readback = 'pass'; superseded = $false })
+    $engines = @([pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64) }, [pscustomobject]@{ tag = 'v2'; draft = $false; engine_sha256 = ('f' * 64) })
     $one = New-Dlss5PublicationCandidate -Sha256 ('1' * 64)
-    $records = @{ 'v1-1' = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $one -Fields @{ outcomes = @{ readback = 'fail' } }) -Tag 'v1-1') }
-    $last = @{ last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) } }
+    $records = @{ 'v1-1' = (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $one -Fields @{ outcomes = @{ readback = 'pass'; live_check = 'pass' } }) -Tag 'v1-1') }
+    $last = @{ last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }; interop_predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) } }
     # Each row holds the first candidate, the second, and the reason that refuses the second: the pair is published, the pair is no longer
     # higher than the highest published, or the record was prepared before the latest publication.
     $missionTwo = @{ Mission = 2; MissionSha256 = ('d' * 64); Sha256 = ('4' * 64) }
@@ -349,17 +338,16 @@ Invoke-Dlss5Case 'publication reads a Pluri-Bot release record that is unreadabl
     # release goes on, so an incomplete one is ordinary.
     $content = { param($Record) [pscustomobject]@{ content = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes(($Record | ConvertTo-Json -Depth 5))) } }
     $rows = [ordered]@{
-        'no response' = @($null, $null, $null, $false)
-        'content that is not a record' = @([pscustomobject]@{ content = 'not base64' }, $null, $null, $false)
-        'a record before its readback' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ review = 'pass' } })), ('e' * 64), $null, $false)
-        'a complete record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'pass' }; superseded = $null })), ('e' * 64), 'pass', $false)
-        'a superseded record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'fail' }; superseded = 'failed readback' })), ('e' * 64), 'fail', $true)
+        'no response' = @($null, $null)
+        'content that is not a record' = @([pscustomobject]@{ content = 'not base64' }, $null)
+        'a record without its engine hash' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; outcomes = [ordered]@{ review = 'pass' } })), $null)
+        'a complete record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'pass' } })), ('e' * 64))
     }
     foreach ($name in $rows.Keys) {
         $row = $rows[$name]
-        if ($row.Count -ne 4) { throw "The engine record row $name is not a quadruple." }
+        if ($row.Count -ne 2) { throw "The engine record row $name is not a pair." }
         $release = ConvertFrom-Dlss5EngineRecord -Tag 'v1' -Content $row[0]
-        Assert-Dlss5True ($release.tag -ceq 'v1' -and -not $release.draft -and $release.engine_sha256 -ceq $row[1] -and $release.readback -ceq $row[2] -and $release.superseded -eq $row[3]) "The engine record with $name was read wrongly: $($release | ConvertTo-Json -Compress)"
+        Assert-Dlss5True ($release.tag -ceq 'v1' -and -not $release.draft -and $release.engine_sha256 -ceq $row[1]) "The engine record with $name was read wrongly: $($release | ConvertTo-Json -Compress)"
     }
 }
 

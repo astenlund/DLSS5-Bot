@@ -3,10 +3,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The interop suite: cross-version cases that run the previous release's updater, named by DLSS5_INTEROP_PREVIOUS, against the candidate
-# named by -UpdaterPath, run through tools/Invoke-InteropSuite.ps1 on the off-screen runner. Each release from the second of the new line on
-# adds the cases for its predecessor here, ported from the previous release's cases where they still apply. The first release of the new line
-# has no predecessor, since no legacy copy updates to it, so its interop suite is empty and this file is not run for it. A run with a
-# predecessor and no cases fails, so a release cannot pass with its cases forgotten.
+# named by -UpdaterPath, run through tools/Invoke-InteropSuite.ps1 on the off-screen runner. Each release after v1-1 adds the cases for its
+# predecessor here, ported from the previous release's cases where they still apply. A run with no cases fails, so a release cannot pass
+# with its cases forgotten.
 $script:PreviousPath = [Environment]::GetEnvironmentVariable('DLSS5_INTEROP_PREVIOUS', 'Process')
 if ([string]::IsNullOrEmpty($script:PreviousPath) -or -not (Test-Path -LiteralPath $script:PreviousPath -PathType Leaf)) { throw 'DLSS5_INTEROP_PREVIOUS names no previous release package.' }
 $script:InteropFailures = [Collections.Generic.List[string]]::new()

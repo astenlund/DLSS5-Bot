@@ -76,8 +76,8 @@ function ConvertFrom-Dlss5ReleaseRecord {
     Assert-Dlss5ReleaseReference -Value $record.canonical_before -Field 'canonical_before' -AllowNull
     foreach ($field in @('failed_predecessors', 'changed_cases', 'prompt_changes')) { if ($null -eq $record.$field -or $record.$field -isnot [array]) { throw [FormatException]::new("The release record's $field is not a list.") } }
     foreach ($failed in $record.failed_predecessors) { Assert-Dlss5ReleaseReference -Value $failed -Field 'failed_predecessors' -WithFailure }
-    # The first release of the new line takes the legacy v67 fixture as its baseline with an empty interop suite; a later one takes the latest
-    # release that passed its readback and live check, or the fixture again when every earlier release failed one of them.
+    # Only v1-1, the first release of the new line, took the legacy v67 fixture as its baseline, with an empty interop suite, and its record
+    # keeps that shape. Every later release takes the latest release that passed its readback and live check, which the baseline check enforces.
     if ($baseline.source -ceq 'fixture' -and $null -ne $record.interop_predecessor) { throw [FormatException]::new('A release whose baseline is the fixture has no interop predecessor.') }
     if ($baseline.source -ceq 'release' -and ($null -eq $record.interop_predecessor -or $record.interop_predecessor.tag -cne $baseline.tag -or $record.interop_predecessor.sha256 -cne $baseline.sha256)) { throw [FormatException]::new('A release whose baseline is a release takes that release as its interop predecessor.') }
     foreach ($name in $record.changed_cases) { if ($name -isnot [string] -or $name.Length -eq 0) { throw [FormatException]::new('The release record lists a changed case without a name.') } }
@@ -176,9 +176,7 @@ function Get-Dlss5BaselineRefusals {
 
         return
     }
-    if ($Record.baseline.source -cne 'fixture' -or $Record.baseline.path -cne 'tests/fixtures/DLSS5-ADDER.v67.cmd') {
-        'No published release passed both its readback and its live check, so the baseline must be the legacy v67 fixture.'
-    }
+    'No published release passed both its readback and its live check, so no baseline can be chosen.'
 }
 
 function Get-Dlss5ProbeVerdict {
@@ -255,23 +253,6 @@ function Test-Dlss5LaunchEvidence {
     return [pscustomobject]@{ Passed = $true; Lines = $lines.ToArray() }
 }
 
-function Get-Dlss5FirstEngineRelease {
-    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$EngineReleases)
-
-    # The engine the first DLSS release of the new line takes: the lowest new-line Pluri-Bot release, legacy-v67 excluded, that passed its own
-    # readback and was not superseded. With no DLSS release published yet, any superseded engine release was superseded before one. Only a
-    # recorded failure or supersession passes a release over; one whose readback is not recorded, or whose record could not be read, is
-    # returned as it is, so the caller refuses rather than take a later engine.
-    $published = @($EngineReleases | Where-Object { $null -ne (ConvertFrom-Dlss5EngineTag ([string]$_.tag)) -and -not $_.draft } | Sort-Object { ConvertFrom-Dlss5EngineTag ([string]$_.tag) })
-    foreach ($release in $published) {
-        if ($release.superseded -or $release.readback -ceq 'fail') { continue }
-
-        return $release
-    }
-
-    return $null
-}
-
 function Get-Dlss5PublicationRefusals {
     param(
         [Parameter(Mandatory)][string]$Tag,
@@ -285,7 +266,7 @@ function Get-Dlss5PublicationRefusals {
         [AllowNull()][object[]]$Releases,
         # The release records of the published DLSS5-Bot releases, by tag.
         [Parameter(Mandatory)][hashtable]$Records,
-        # Pluri-Bot's releases ({tag, draft, engine_sha256, readback, superseded}), or null when they could not be read.
+        # Pluri-Bot's releases ({tag, draft, engine_sha256}), or null when they could not be read.
         [AllowNull()][object[]]$EngineReleases
     )
 
@@ -315,14 +296,9 @@ function Get-Dlss5PublicationRefusals {
     $published = @($Releases | Where-Object { -not $_.draft })
     if (@($published | Where-Object { $_.tag -ceq $Tag }).Count -gt 0) { $refusals.Add("Release $Tag is already published; a published pair is never reused."); return $refusals.ToArray() }
     $pairs = @($published | ForEach-Object { $parsed = ConvertFrom-Dlss5PairTag ([string]$_.tag); if ($null -eq $parsed) { $refusals.Add("The published release $($_.tag) does not name a pair.") } else { [pscustomobject]@{ Tag = [string]$_.tag; Pair = $parsed } } })
-    if ($published.Count -eq 0) {
-        # The first release: mission version 1 on the engine of the first eligible Pluri-Bot release.
-        $first = if ($null -eq $EngineReleases) { $null } else { Get-Dlss5FirstEngineRelease -EngineReleases $EngineReleases }
-        if ($pair.Mission -ne 1) { $refusals.Add("The first release of the new line has mission version 1, not $($pair.Mission).") }
-        if ($null -ne $EngineReleases -and $null -ne $first -and $first.readback -cne 'pass') { $refusals.Add("The first release of the new line cannot tell which Pluri-Bot engine it takes: the release $($first.tag) has no readback recorded as passed or failed.") }
-        elseif ($null -ne $EngineReleases -and ($null -eq $first -or $first.tag -cne $Record.pluri_bot_tag)) { $refusals.Add("The first release of the new line takes the engine of the first Pluri-Bot release that passed its readback and was not superseded, $(if ($null -eq $first) { 'of which there is none' } else { $first.tag }), not $($Record.pluri_bot_tag).") }
-        if ($null -ne $Record.last_published) { $refusals.Add("The release record names $($Record.last_published.tag) as the last published release, but none is published.") }
-    }
+    # The first release of the new line, v1-1, is published and a published release is never deleted, so a listing without a published
+    # release is a wrong listing, not a first release.
+    if ($published.Count -eq 0) { $refusals.Add("DLSS5-Bot's release listing holds no published release, so the candidate has no release to follow.") }
     else {
         $engine = 0
         $mission = 0
@@ -337,11 +313,11 @@ function Get-Dlss5PublicationRefusals {
             if (-not $Records.ContainsKey($release.Tag)) { $refusals.Add("The published release $($release.Tag) has no release record, so its mission cannot be compared."); continue }
             if ($release.Pair.Mission -eq $pair.Mission -and $Records[$release.Tag].mission_sha256 -cne $Candidate.MissionSha256) { $refusals.Add("Mission version $($pair.Mission) was published by $($release.Tag) with another mission.") }
         }
-    }
-    # The checks above already refuse an invalid published tag or a missing record.
-    if ($published.Count -eq $pairs.Count -and @($pairs | Where-Object { -not $Records.ContainsKey($_.Tag) }).Count -eq 0) {
-        foreach ($refusal in Get-Dlss5BaselineRefusals -Record $Record -Records $Records -Published @($pairs | ForEach-Object { $_.Tag })) {
-            $refusals.Add($refusal)
+        # The checks above already refuse an invalid published tag or a missing record.
+        if ($published.Count -eq $pairs.Count -and @($pairs | Where-Object { -not $Records.ContainsKey($_.Tag) }).Count -eq 0) {
+            foreach ($refusal in Get-Dlss5BaselineRefusals -Record $Record -Records $Records -Published @($pairs | ForEach-Object { $_.Tag })) {
+                $refusals.Add($refusal)
+            }
         }
     }
 
@@ -367,9 +343,9 @@ function ConvertFrom-Dlss5EngineRecord {
     param([Parameter(Mandatory)][string]$Tag, [AllowNull()]$Content)
 
     # One published new-line Pluri-Bot release as the publication checks read it, from the contents API response for its record on main. A
-    # record that cannot be read has no known engine hash, readback or supersession, so no check can rely on it. A record is filled in as its
-    # release goes on, so a field it does not hold yet reads as unknown rather than failing strict mode.
-    $unknown = [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $null; readback = $null; superseded = $false }
+    # record that cannot be read has no known engine hash, so no check can rely on it. A record is filled in as its release goes on, so a
+    # field it does not hold yet reads as unknown rather than failing strict mode.
+    $unknown = [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $null }
     if ($null -eq $Content) { return $unknown }
     try { $record = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string](Get-Dlss5RecordField $Content 'content')).Replace("`n", ''))) | ConvertFrom-Json -DateKind String }
     catch {
@@ -378,10 +354,8 @@ function ConvertFrom-Dlss5EngineRecord {
     }
     if ($record -isnot [pscustomobject]) { return $unknown }
     $sha256 = Get-Dlss5RecordField $record 'engine_sha256'
-    $outcomes = Get-Dlss5RecordField $record 'outcomes'
-    $readback = if ($outcomes -is [pscustomobject]) { Get-Dlss5RecordField $outcomes 'readback' } else { $null }
 
-    return [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $(if ($null -eq $sha256) { $null } else { [string]$sha256 }); readback = $(if ($null -eq $readback) { $null } else { [string]$readback }); superseded = ($null -ne (Get-Dlss5RecordField $record 'superseded')) }
+    return [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $(if ($null -eq $sha256) { $null } else { [string]$sha256 }) }
 }
 
 function Read-Dlss5ReleaseListing {
@@ -394,13 +368,13 @@ function Read-Dlss5ReleaseListing {
 }
 
 function Read-Dlss5EngineReleases {
-    # Pluri-Bot's releases with the engine hash and outcomes their release records on its main branch give; null when the listing cannot be
-    # read, so the checks refuse rather than pass.
+    # Pluri-Bot's releases with the engine hash their release records on its main branch give; null when the listing cannot be read, so the
+    # checks refuse rather than pass.
     $listing = Read-Dlss5ReleaseListing -Repository $script:Dlss5EngineRepository
     if ($null -eq $listing) { return $null }
     $result = [Collections.Generic.List[object]]::new()
     foreach ($release in $listing) {
-        if ($release.draft -or $null -eq (ConvertFrom-Dlss5EngineTag $release.tag)) { $result.Add([pscustomobject]@{ tag = $release.tag; draft = $release.draft; engine_sha256 = $null; readback = $null; superseded = $false }); continue }
+        if ($release.draft -or $null -eq (ConvertFrom-Dlss5EngineTag $release.tag)) { $result.Add([pscustomobject]@{ tag = $release.tag; draft = $release.draft; engine_sha256 = $null }); continue }
         $result.Add((ConvertFrom-Dlss5EngineRecord -Tag $release.tag -Content (Invoke-Dlss5GitHubJson ('repos/' + $script:Dlss5EngineRepository + '/contents/records/releases/' + $release.tag + '.json?ref=main'))))
     }
 

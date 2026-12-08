@@ -4,19 +4,15 @@ $ErrorActionPreference = 'Stop'
 
 # The interop runner: runs tests/Test-DLSS5Interop.ps1 on the off-screen runner, with the release record's interop predecessor as the
 # previous release's updater and the candidate as the package under test. The predecessor's bytes come from its release asset or the
-# reassembly of its tagged commit and must match its published SHA-256 (tools/Get-ReleasePackage.ps1). A release with no interop predecessor,
-# the first of the new line or a successor to releases that all failed, has an empty interop suite: the output says so and nothing runs.
+# reassembly of its tagged commit and must match its published SHA-256 (tools/Get-ReleasePackage.ps1). Only v1-1, the first release of the
+# new line, had no interop predecessor, so a record without one stops the run.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputPath)
 $predecessor = $record.interop_predecessor
-if ($null -eq $predecessor) {
-    [IO.File]::WriteAllText($OutputPath, "NOTE $Tag has no interop predecessor, so its interop suite is empty`r`nALL TESTS PASSED (0)`r`n", [Text.UTF8Encoding]::new($false))
-    "$Tag has no interop predecessor; its interop suite is empty"
-    exit 0
-}
+if ($null -eq $predecessor) { throw "The release record of $Tag names no interop predecessor; only v1-1 had none." }
 $previous = Join-Path $RecordsRoot ($Tag + '\interop-' + $predecessor.tag + '.cmd')
 if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Get-ReleasePackage.ps1') -Tag $predecessor.tag -Sha256 $predecessor.sha256 -Output $previous

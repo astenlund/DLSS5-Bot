@@ -5,11 +5,10 @@ $ErrorActionPreference = 'Stop'
 # Writes the recorded changes for Compare-PromptParity.ps1. For a change that names a mission file, cut the block between its two anchors
 # from the baseline tag and from the working tree. A change with a change kind adds or removes a whole instruction file, and its pair carries
 # the whole file from the side that holds it. A change without a file supplies the exact before and after text from the rendered prompts.
-# A release that uses the legacy fixture skips prompt parity and has no prompt changes file.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
-if ($record.baseline.source -cne 'release') { throw "The baseline of $Tag is the legacy fixture, which has no mission source to cut prompt changes from." }
+if ($record.baseline.source -cne 'release') { throw "The baseline of $Tag is not a release, so it has no tagged mission source to cut prompt changes from." }
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $newline = [string][char]13 + [char]10
 
