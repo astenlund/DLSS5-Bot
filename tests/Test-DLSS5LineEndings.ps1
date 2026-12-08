@@ -137,7 +137,7 @@ function New-Dlss5TrackedLfFixture {
     param([Parameter(Mandatory=$true)][string]$Name, [switch]$Trusted)
 
     # A game folder whose Git repository holds the package with LF endings, as a checkout without CRLF conversion leaves it. A trusted
-    # machine has run this version before, as the installed shared copy guarantees on the author's machine; an untrusted one has no
+    # machine has run this version before, as an installed shared copy guarantees; an untrusted one has no
     # trust for it at all, not even the release record an install writes.
     $fixture = New-Dlss5IsolatedLaunchFixture -Name $Name -NoReleaseRecord:(-not $Trusted)
     if ($Trusted) { $null = Get-Dlss5LaunchStatus $fixture }

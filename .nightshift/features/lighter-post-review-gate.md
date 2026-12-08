@@ -1,6 +1,6 @@
 # Lighter post-review gate
 
-`Invoke-PostReviewChecks.ps1` always runs the full candidate suite, about 74 minutes for v67, whatever the release changes. Replace it with a smaller set, so a release waits for the cases selected as reachable from its change plus a small rotating sample, and every case still runs regularly. Connected to [Release suite in CI](ci-release-suite.md), which would move the full pass off this machine instead.
+`Invoke-PostReviewChecks.ps1` always runs the full candidate suite, about 74 minutes for v67, whatever the release changes. Replace it with a smaller set, so a release waits for the cases selected as reachable from its change plus a small rotating sample, and every case still runs regularly. Connected to [Release suite in CI](ci-release-suite.md), which would move the full pass off the author's machine instead.
 
 ## Settled design
 
