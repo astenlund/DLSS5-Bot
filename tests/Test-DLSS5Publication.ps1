@@ -927,7 +927,7 @@ Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruc
     & $write 'INSTRUCTIONS.gone.md' $gone
     [void](Invoke-Dlss5Git -Repository $root init)
     [void](Invoke-Dlss5Git -Repository $root config user.name 'DLSS5 Tests')
-    [void](Invoke-Dlss5Git -Repository $root config user.email 'a.stenlund@gmail.com')
+    [void](Invoke-Dlss5Git -Repository $root config user.email 'test@example.invalid')
     [void](Invoke-Dlss5Git -Repository $root config core.autocrlf false)
     [void](Invoke-Dlss5Git -Repository $root add -- 'mission-dlss5')
     [void](Invoke-Dlss5Git -Repository $root commit -m 'test: baseline mission')

@@ -578,7 +578,7 @@ function New-Dlss5GitFixture {
     New-Item -ItemType Directory -Force $game | Out-Null
     [void](Invoke-Dlss5Git -Repository $root init)
     [void](Invoke-Dlss5Git -Repository $root config user.name 'DLSS5 Tests')
-    [void](Invoke-Dlss5Git -Repository $root config user.email 'a.stenlund@gmail.com')
+    [void](Invoke-Dlss5Git -Repository $root config user.email 'test@example.invalid')
     # The cases compare the bytes Git stores and checks out, so the runner's own line-ending conversion must not apply.
     [void](Invoke-Dlss5Git -Repository $root config core.autocrlf false)
     [IO.File]::WriteAllText((Join-Path $game 'base.txt'), "base`r`n", [Text.UTF8Encoding]::new($false))
@@ -1842,9 +1842,9 @@ public static class Dlss5AbandonedMutexFixture
     }
 
     Invoke-Dlss5Case 'display facts carry no HDR fields' {
-        $display = New-Dlss5PersistedDisplayFixture -Name 'LG ULTRAWIDE' -Connection 'DisplayPort' -Resolution '5120x2160'
+        $display = New-Dlss5PersistedDisplayFixture -Name 'Monitor C' -Connection 'DisplayPort' -Resolution '2560x1440'
         $actual = Format-PluriBotDisplayFacts -Displays @($display)
-        Assert-Dlss5Equal $actual 'active_display.1: name=LG ULTRAWIDE; manufacturer=unknown; product_code=unknown; connection=DisplayPort; resolution=5120x2160; refresh_hz=120' 'Display facts line changed.'
+        Assert-Dlss5Equal $actual 'active_display.1: name=Monitor C; manufacturer=unknown; product_code=unknown; connection=DisplayPort; resolution=2560x1440; refresh_hz=120' 'Display facts line changed.'
     }
 
     Invoke-Dlss5Case 'prompt does not mention HDR' {
@@ -1868,11 +1868,11 @@ public static class Dlss5AbandonedMutexFixture
             'display.tv.alias' = 'TV'
             'display.tv.observed_name' = 'Monitor B'
             'display.tv.connection' = 'HDMI'
-            'display.tv.resolution' = '5120x2160'
+            'display.tv.resolution' = '1920x1080'
             'display.tv.availability' = 'active'
         }
         $displays = @(
-            (New-Dlss5PersistedDisplayFixture -Name 'Monitor B' -Connection 'HDMI' -Resolution '5120x2160'),
+            (New-Dlss5PersistedDisplayFixture -Name 'Monitor B' -Connection 'HDMI' -Resolution '1920x1080'),
             (New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160')
         )
         $actual = Update-PluriBotDisplayNotes -State $state -Displays $displays
@@ -1892,7 +1892,7 @@ public static class Dlss5AbandonedMutexFixture
             'display.tv.alias' = 'TV'
             'display.tv.observed_name' = 'Monitor B'
             'display.tv.connection' = 'HDMI'
-            'display.tv.resolution' = '5120x2160'
+            'display.tv.resolution' = '1920x1080'
             'display.tv.availability' = 'active'
         }
         $actual = Update-PluriBotDisplayNotes -State $state -Displays @((New-Dlss5PersistedDisplayFixture -Name 'Monitor A' -Connection 'DisplayPort' -Resolution '3840x2160'))
@@ -2017,9 +2017,9 @@ public static class Dlss5AbandonedMutexFixture
         $root = Join-Path $script:ScratchRoot 'smi-query'
         New-Item -ItemType Directory -Force $root | Out-Null
         $stubs = @{
-            valid = @('@echo off', 'echo NVIDIA GeForce RTX 4080, 616.92, 16376', 'exit /b 0')
+            valid = @('@echo off', 'echo NVIDIA GeForce RTX 4080, 600.00, 16376', 'exit /b 0')
             exit = @('@echo off', 'exit /b 9')
-            malformed = @('@echo off', 'echo NVIDIA GeForce RTX 4080, 616.92, 16376 MiB', 'exit /b 0')
+            malformed = @('@echo off', 'echo NVIDIA GeForce RTX 4080, 600.00, 16376 MiB', 'exit /b 0')
             empty = @('@echo off', 'exit /b 0')
             slow = @('@echo off', 'ping -n 6 127.0.0.1 >nul', 'exit /b 0')
         }
@@ -2762,7 +2762,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         [IO.File]::WriteAllText($agentScript, $agentScriptText, [Text.UTF8Encoding]::new($false))
         [void](Invoke-Dlss5Git -Repository $fixture.Game init)
         [void](Invoke-Dlss5Git -Repository $fixture.Game config user.name 'DLSS5 Tests')
-        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'a.stenlund@gmail.com')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'test@example.invalid')
         # The armed copy is what gets committed, so the launch finds a clean tracked updater, as a no-argument launch did before packages.
         $null = Set-Dlss5FixtureArmed $fixture
         [void](Invoke-Dlss5Git -Repository $fixture.Game add -- 'DLSS5-Bot.cmd' 'bin/game.exe')
@@ -3390,7 +3390,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $fixture = New-Dlss5IsolatedLaunchFixture -Name 'isolated-tracked-sidecar'
         [void](Invoke-Dlss5Git -Repository $fixture.Game init)
         [void](Invoke-Dlss5Git -Repository $fixture.Game config user.name 'DLSS5 Tests')
-        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'a.stenlund@gmail.com')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'test@example.invalid')
         $fixtureIdentity = Get-GameIdentity -Dir $fixture.Game
         $fixtureNotes = New-Dlss5GameNotesFixture
         $fixtureNotes['game_fingerprint'] = $fixtureIdentity.Fingerprint
@@ -3412,7 +3412,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
         $promptCapture = Join-Path $fixture.StubRoot 'prompt.txt'
         [void](Invoke-Dlss5Git -Repository $fixture.Game init)
         [void](Invoke-Dlss5Git -Repository $fixture.Game config user.name 'DLSS5 Tests')
-        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'a.stenlund@gmail.com')
+        [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'test@example.invalid')
         $fixtureIdentity = Get-GameIdentity -Dir $fixture.Game
         $fixtureNotes = New-Dlss5GameNotesFixture
         $fixtureNotes['game_fingerprint'] = $fixtureIdentity.Fingerprint
@@ -3498,7 +3498,7 @@ $updated = $text.Replace($endMarker, $records + "`r`n" + $endMarker)
             if ($variant[2]) {
                 [void](Invoke-Dlss5Git -Repository $fixture.Game init)
                 [void](Invoke-Dlss5Git -Repository $fixture.Game config user.name 'DLSS5 Tests')
-                [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'a.stenlund@gmail.com')
+                [void](Invoke-Dlss5Git -Repository $fixture.Game config user.email 'test@example.invalid')
                 [void](Invoke-Dlss5Git -Repository $fixture.Game add -- 'DLSS5-ADDER.md')
                 [void](Invoke-Dlss5Git -Repository $fixture.Game commit -m 'test: track the notes under an earlier name')
             }

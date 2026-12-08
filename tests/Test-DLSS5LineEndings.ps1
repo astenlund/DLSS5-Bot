@@ -143,7 +143,7 @@ function New-Dlss5TrackedLfFixture {
     if ($Trusted) { $null = Get-Dlss5LaunchStatus $fixture }
     $fixture | Add-Member -NotePropertyName Published -NotePropertyValue ([IO.File]::ReadAllBytes($fixture.Updater))
     [IO.File]::WriteAllBytes($fixture.Updater, (ConvertTo-Dlss5TestLfBytes $fixture.Published))
-    foreach ($arguments in @(@('init', '--quiet'), @('config', 'core.autocrlf', 'false'), @('config', 'user.name', 'DLSS5 Tests'), @('config', 'user.email', 'a.stenlund@gmail.com'))) { & git -C $fixture.Game @arguments | Out-Null }
+    foreach ($arguments in @(@('init', '--quiet'), @('config', 'core.autocrlf', 'false'), @('config', 'user.name', 'DLSS5 Tests'), @('config', 'user.email', 'test@example.invalid'))) { & git -C $fixture.Game @arguments | Out-Null }
     & git -C $fixture.Game add -- 'DLSS5-Bot.cmd' | Out-Null
     & git -C $fixture.Game commit --quiet -m 'test: track the LF copy' | Out-Null
 
