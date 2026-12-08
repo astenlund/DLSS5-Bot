@@ -8,6 +8,8 @@
 /.nightshift/setup/
 # Notes between this project and Pluri-Bot pass between clones on one machine.
 /.nightshift/inbox/
+# The author's local notes, such as work that concerns only the author's machine.
+/CLAUDE.local.md
 # Mission files and payload dumps that --dump-payload or Explode would write at the repository root.
 /MISSION.md
 /PROJECT.json
