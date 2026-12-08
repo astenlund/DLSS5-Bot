@@ -32,10 +32,6 @@ Three things still exist only for legacy copies of the package. The first is Plu
 
 No case runs a session outside Git with an engine backup (`DLSS5-Bot.cmd.engine.bkp`) beside the updater, so nothing checks that the session snapshot leaves the backup out. The cases in `tests/Test-DLSS5Adder.ps1` that take a snapshot outside Git pass their own list of excluded paths to `Initialize-PluriBotSessionSnapshot`. The only case with an engine backup, `isolated clean Git game folder runs a session after a local adoption and after a Take that kept the engine backup`, runs in a Git folder. If the engine stopped leaving the engine backup out of the snapshot, a session after a Take in a folder outside Git would report the backup as a game change while the suite passed. Add an isolated session in a folder outside Git after a Take that kept the engine backup, and assert that the session reports no change for the backup. Found by the code review of the Suite phase of step 2; tracked by the adjudication of 2026-12-03.
 
-### Check that acknowledgement keeps a copy's own release
-
-Pluri-Bot's repository-home design (`docs/repository-home/2026-11-20-repository-home-design.md`) says that acknowledgement keeps the copy's own release record, but no case acknowledges an update on a copy that holds an own release and then checks that record. If acknowledgement cleared `OwnRelease`, a copy that embeds an older mission would lose the record that it already applied the newer release, and the engine would offer that release again. `Set-PluriBotDisarmed` and `Set-PluriBotGatedArm` keep the record today, because both copy the state through `Copy-PluriBotState`. The cases that call them, or `Invoke-PluriBotBoxChoice`, which calls both with `-Acknowledge`, use copies without an own release. Add an assertion that an acknowledgement on a copy with an own release keeps `OwnRelease`, for example after the startup step of the local engine cases in `tests/Test-DLSS5LocalEngine.ps1`. Found by the code review of the Suite phase of step 2; tracked by the adjudication of 2026-12-03.
-
 ## Test hygiene
 
 ### Remove the leftover DLSS5_AGENT settings from both suites
