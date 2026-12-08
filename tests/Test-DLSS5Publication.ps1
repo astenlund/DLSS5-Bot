@@ -472,7 +472,14 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     Write-Dlss5RecordedRelease -Folder $otherLatest -Package $script:ReleaseBytes
     $stopped = & $liveCheck ('v' + $successorPair) $overFailed $otherLatest
     $stoppedText = ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stoppedText.Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $stoppedText"
+    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.StandardOutput.Contains('live check fail:') -and $stopped.StandardOutput.Contains('"outcome":"other-release"') -and $stoppedText.Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $stoppedText"
+    # A live check that reports the installed copy current but names another release than the tag being checked also stops the release,
+    # because the release record does not describe what is installed.
+    $successorLatest = Join-Path $folder 'successor-latest-responses'
+    Write-Dlss5RecordedRelease -Folder $successorLatest -Package $successorBytes
+    $mismatched = & $liveCheck $tag $emptyBefore $successorLatest
+    $mismatchedText = ConvertTo-Dlss5UnwrappedText ($mismatched.StandardError + $mismatched.StandardOutput)
+    Assert-Dlss5True ($mismatched.ExitCode -ne 0 -and $mismatched.StandardOutput.Contains('live check fail:') -and $mismatched.StandardOutput.Contains('"outcome":"current"') -and $mismatched.StandardOutput.Contains("`"tag`":`"v$successorPair`"") -and $mismatchedText.Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a current report of another release: $mismatchedText"
 }
 
 Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {
@@ -751,7 +758,7 @@ Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL
     Assert-Dlss5True ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
 }
 
-Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper stops the comparison' {
+Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper of a compared function or a probe, or a missing compared function, stops the comparison' {
     $folder = Join-Path $script:ScratchRoot 'launch-evidence'
     $null = New-Item -ItemType Directory -Force $folder
     $utf8 = [Text.UTF8Encoding]::new($false)
@@ -826,6 +833,26 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
     $unclassified = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $drift -ProbeDirectory $probes
     $unclassifiedText = $unclassified.Lines -join ' | '
     Assert-Dlss5True (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
+    # A candidate that no longer defines a compared function stops the comparison, as a release that renames or removes a launch function
+    # would, and passing records of that package do not help.
+    $renamed = & $write 'renamed.cmd' $text.Replace($definition, 'function Start-PluriBotSuiteRenamedProcess {')
+    $renamedSha = & $sha256 $renamed
+    & $record 'probe-account-20990106T000000Z.json' (& $passingAccount $renamedSha)
+    & $record 'probe-approval-20990106T000000Z.json' @{ candidate_sha256 = $renamedSha; cells = @((& $cell 'y')) }
+    $absent = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $renamed -ProbeDirectory $probes
+    $absentText = $absent.Lines -join ' | '
+    Assert-Dlss5True (-not $absent.Passed -and $absentText.Contains('does not define these compared host launch functions') -and $absentText.Contains('Start-PluriBotAgentProcess') -and $absentText.Contains('could not decide')) "A missing compared function did not stop the comparison: $absentText"
+    # A payload function that a probe calls stops the comparison until the tool classifies it. The comparison reads the probes beside
+    # itself, so a copy of it runs beside probe copies, one of which calls a helper the fixture payload defines.
+    $tools = Join-Path $folder 'tools'
+    $null = New-Item -ItemType Directory -Force $tools
+    foreach ($name in @('Compare-LaunchFunctions.ps1', 'Probe-AccountCheck.ps1', 'Probe-ApprovalModes.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\tools\$name") -Destination (Join-Path $tools $name) }
+    $probeCopy = Join-Path $tools 'Probe-AccountCheck.ps1'
+    [IO.File]::WriteAllText($probeCopy, [IO.File]::ReadAllText($probeCopy) + "`$null = Get-PluriBotSuiteProbeHelper`r`n", $utf8)
+    $probeDrift = & $write 'probe-drift.cmd' $text.Replace($definition, "function Get-PluriBotSuiteProbeHelper { }`r`n`r`n$definition")
+    $compared = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $tools 'Compare-LaunchFunctions.ps1'), '-Baseline', $baseline, '-Candidate', $probeDrift) -InputLines @()
+    $comparedText = ConvertTo-Dlss5UnwrappedText ($compared.StandardOutput + $compared.StandardError)
+    Assert-Dlss5True ($compared.ExitCode -notin @(0, 3) -and $comparedText.Contains('neither compared nor exempt') -and $comparedText.Contains('Get-PluriBotSuiteProbeHelper (called by Probe-AccountCheck.ps1)')) "A payload function that a probe calls did not stop the comparison: exit $($compared.ExitCode), $comparedText"
 }
 
 function Invoke-Dlss5PromptTool {
