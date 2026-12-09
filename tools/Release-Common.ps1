@@ -230,6 +230,36 @@ function Get-Dlss5ProbeVerdict {
     return $null
 }
 
+function ConvertFrom-Dlss5ErrorView {
+    param([AllowEmptyCollection()][string[]]$Lines)
+
+    # The message in the view that PowerShell writes for an uncaught error: the gutter lines after the underline of the source excerpt,
+    # joined into one line, or every line of a view that has no excerpt. The color codes, which the view carries when its console takes
+    # them, go first, since a code in front of the gutter would keep the gutter in place. A gutter line left empty, as the view writes before
+    # a word too long to fit, joins nothing.
+    $plain = @($Lines | ForEach-Object { ($_ -replace ([string][char]27 + '[[][0-9;]*[A-Za-z]'), '').Trim() } | Where-Object { $_.Length -gt 0 })
+    $underline = -1
+    for ($index = 0; $index -lt $plain.Count; $index++) { if ($plain[$index] -cmatch '\A[|][ ]*~+\z') { $underline = $index } }
+
+    return (@($plain | Select-Object -Skip ($underline + 1) | ForEach-Object { $_.TrimStart('|').Trim() } | Where-Object { $_.Length -gt 0 }) -join ' ')
+}
+
+function Invoke-Dlss5ChildScript {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Arguments, [Parameter(Mandatory)][string]$Fallback)
+
+    # Runs a release tool as a child PowerShell and returns its ordinary output lines. When the child exits nonzero, this throws its own
+    # error message; when it wrote no error, its ordinary output; and when it wrote neither, the fallback.
+    $written = @(& pwsh -NoProfile -File $Path @Arguments 2>&1)
+    $code = $LASTEXITCODE
+    $output = @($written | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+    if ($code -eq 0) { return $output }
+    $message = ConvertFrom-Dlss5ErrorView @($written | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+    if ($message.Length -eq 0) { $message = ($output -join "`n").Trim() }
+    if ($message.Length -eq 0) { $message = $Fallback }
+
+    throw $message
+}
+
 function Test-Dlss5LaunchEvidence {
     param([Parameter(Mandatory)][string]$Baseline, [Parameter(Mandatory)][string]$Candidate, [Parameter(Mandatory)][string]$ProbeDirectory)
 

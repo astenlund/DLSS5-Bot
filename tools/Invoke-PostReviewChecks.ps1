@@ -7,8 +7,9 @@ $ErrorActionPreference = 'Stop'
 # -Full or without a usable start) and its coverage, the interop suite against the release record's interop predecessor, the host launch
 # evidence (the launch function comparison, or the candidate's own probe records when the launch functions changed) and the baseline
 # refresh with its comparison against the baseline release, and the candidate unchanged at the end. A failure here reopens review, since its
-# fix changes the bytes. When every check passes, the merged results are saved as candidate-results.json for the next release to start from.
-# Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
+# fix changes the bytes. When every check passes and the suite inputs still match those read before the suite ran, the merged results are
+# saved as candidate-results.json for the next release to start from; a save that fails is reported, and the checks still pass. A step whose
+# tool fails names the tool's own error, since a tool that stops early writes no output file to point at. Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
@@ -35,15 +36,14 @@ $step = {
 $candidateOutput = Join-Path $folder 'suite-candidate.txt'
 $candidateRun = Join-Path $folder 'candidate-run.json'
 & $step 'the candidate suite and its coverage' {
-    $arguments = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1'), '-CandidatePath', $Package, '-OutputPath', $candidateOutput, '-StatePath', $candidateRun)
+    $arguments = @('-CandidatePath', $Package, '-OutputPath', $candidateOutput, '-StatePath', $candidateRun)
     if ($Full) { $arguments += '-Full' }
     else {
         $selection = Join-Path $folder 'suite-selection.json'
         [IO.File]::WriteAllText($selection, ([ordered]@{ changed_cases = @($record.changed_cases); suite_selection = @($record.suite_selection) } | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
         $arguments += @('-SelectionPath', $selection, '-StartFrom', (Join-Path $RecordsRoot ($record.baseline.tag + '\candidate-results.json')), '-StartSha256', $record.baseline.sha256)
     }
-    & pwsh @arguments | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "see $candidateOutput" }
+    $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1') -Arguments $arguments -Fallback "see $candidateOutput"
 }
 & $step 'the interop suite' {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-InteropSuite.ps1') -Tag $Tag -Package $Package -OutputPath (Join-Path $folder 'suite-interop.txt') -RecordsRoot $RecordsRoot | Out-Null
@@ -66,14 +66,13 @@ $baseline = Join-Path $folder 'baseline.cmd'
 $baselineOutput = Join-Path $folder 'suite-baseline.txt'
 & $step 'the baseline refresh' {
     $start = Join-Path $RecordsRoot ($record.baseline.tag + '\candidate-results.json')
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -BaselinePath $baseline -StatePath (Join-Path $folder 'baseline-results.json') -OutputPath $baselineOutput -StartFrom $start | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "see $baselineOutput" }
+    $arguments = @('-BaselinePath', $baseline, '-StatePath', (Join-Path $folder 'baseline-results.json'), '-OutputPath', $baselineOutput, '-StartFrom', $start)
+    $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -Arguments $arguments -Fallback "see $baselineOutput"
 }
 & $step 'only the changed cases fail against the baseline' {
     $expected = Join-Path $folder 'changed-cases.txt'
     [IO.File]::WriteAllText($expected, (@($record.changed_cases) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
-    $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Compare-BaselineFailures.ps1') -OutputPath $baselineOutput -ExpectedPath $expected 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { throw $text.Trim() }
+    $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Compare-BaselineFailures.ps1') -Arguments @('-OutputPath', $baselineOutput, '-ExpectedPath', $expected) -Fallback 'the comparison failed without a message'
 }
 & $step 'the candidate is unchanged' { if ((& $hash) -cne $record.package_sha256) { throw 'the package changed during the checks' } }
 & $step 'the suite inputs are unchanged' {

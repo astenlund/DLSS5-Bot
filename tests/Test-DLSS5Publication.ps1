@@ -323,6 +323,73 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
     }
 }
 
+function New-Dlss5LongToolReason {
+    param([Parameter(Mandatory)][string]$Start)
+
+    # A refusal long enough that a 120-column console wraps it across several lines of the error view's gutter.
+    return $Start + ': ' + ('a long case name ' * 12).Trim()
+}
+
+Invoke-Dlss5Case 'publication child tool helper names a failing tool''s own error' {
+    # The full checks run each suite tool through Invoke-Dlss5ChildScript, and a tool that throws before it writes its output file must still
+    # name its reason. The child colors its error view, as a console that takes color codes makes it do, and the view wraps the long message.
+    $folder = Join-Path $script:ScratchRoot 'release-child-script'
+    $null = New-Item -ItemType Directory -Force $folder
+    $reason = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
+    $children = [ordered]@{
+        'throws' = "`$PSStyle.OutputRendering = 'Ansi'`r`n'ordinary output'`r`nthrow '$reason'`r`n"
+        'throws a long word' = "`$PSStyle.OutputRendering = 'Ansi'`r`nthrow ('X' * 300)`r`n"
+        'reports' = "'2 failed, 5 passed; see the output file'`r`nexit 1`r`n"
+        'is silent' = "exit 1`r`n"
+        'passes' = "'first line'`r`n'second line'`r`n"
+    }
+    $paths = @{}
+    foreach ($name in $children.Keys) {
+        $paths[$name] = Join-Path $folder ($name.Replace(' ', '-') + '.ps1')
+        [IO.File]::WriteAllText($paths[$name], $children[$name], [Text.UTF8Encoding]::new($false))
+    }
+    $failure = { param([string]$Name) try { $null = Invoke-Dlss5ChildScript -Path $paths[$Name] -Arguments @() -Fallback 'the fallback'; $null } catch { $_.Exception.Message } }
+
+    # Without a wrapped view, the rejoin would go untested while the case still passed.
+    $view = @(& pwsh -NoProfile -File $paths['throws'] 2>&1 | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { ([string]$_ -replace ([string][char]27 + '[[][0-9;]*[A-Za-z]'), '').Trim() })
+    $underline = @(for ($index = 0; $index -lt $view.Count; $index++) { if ($view[$index] -cmatch '\A[|][ ]*~+\z') { $index } })
+    Assert-Dlss5True ($underline.Count -eq 1 -and ($view.Count - $underline[0] - 1) -gt 1) "The child's error view did not wrap its message across several lines: $($view -join ' / ')"
+    Assert-Dlss5Equal (& $failure 'throws') $reason 'A child''s thrown error did not reach the failure whole and on one line.'
+    # The view moves a word too long for one line below an empty gutter line, which must not add a space.
+    Assert-Dlss5Equal (& $failure 'throws a long word') ('X' * 300) 'A child''s error that is one long word did not reach the failure unchanged.'
+    Assert-Dlss5Equal (& $failure 'reports') '2 failed, 5 passed; see the output file' 'A child that wrote no error did not fail with its output.'
+    Assert-Dlss5Equal (& $failure 'is silent') 'the fallback' 'A child that wrote nothing did not fail with the fallback.'
+    Assert-Dlss5Equal (@(Invoke-Dlss5ChildScript -Path $paths['passes'] -Arguments @() -Fallback 'unused') -join '|') 'first line|second line' 'A passing child did not return its output.'
+}
+
+Invoke-Dlss5Case 'publication full checks name a failing suite tool''s own error' {
+    # A suite tool that refuses before it writes its output file, as on a coverage refusal, leaves no file for the FAIL line to point at, so
+    # the line must carry the tool's own refusal. The full checks run from a scratch copy of the release tools, where stand-ins for the two
+    # suite tools refuse with long reasons, and the record and package make the checks start; every other step fails for want of its tool.
+    $root = Join-Path $script:ScratchRoot 'publication-full-checks-errors'
+    $tools = Join-Path $root 'tools'
+    $null = New-Item -ItemType Directory -Force $tools, (Join-Path $root 'records\releases'), (Join-Path $root 'release-records')
+    foreach ($name in @('Invoke-PostReviewChecks.ps1', 'Release-Common.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\tools\$name") -Destination (Join-Path $tools $name) }
+    $candidateReason = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
+    $baselineReason = New-Dlss5LongToolReason 'A case that had to rerun did not run exactly once'
+    $stub = "`$PSStyle.OutputRendering = 'Ansi'`r`nif (`$args -contains '-InputsOnly') { '{""inputs"":""fixed""}'; exit 0 }`r`nthrow '{0}'`r`n"
+    [IO.File]::WriteAllText((Join-Path $tools 'Invoke-CandidateSuite.ps1'), $stub.Replace('{0}', $candidateReason), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $tools 'Invoke-BaselineSuite.ps1'), $stub.Replace('{0}', $baselineReason), [Text.UTF8Encoding]::new($false))
+    $package = Join-Path $root 'DLSS5-Bot.cmd'
+    [IO.File]::WriteAllText($package, "full checks package`r`n", [Text.UTF8Encoding]::new($false))
+    $candidate = New-Dlss5PublicationCandidate -Mission 2 -Sha256 ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($package))))
+    $previous = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }
+    $fields = @{ baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }; interop_predecessor = $previous; suite_selection = @(); outcomes = [ordered]@{ review = 'pass' } }
+    [IO.File]::WriteAllText((Join-Path $root 'records\releases\v1-2.json'), (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields $fields), [Text.UTF8Encoding]::new($false))
+
+    $lines = @(& pwsh -NoProfile -File (Join-Path $tools 'Invoke-PostReviewChecks.ps1') -Tag 'v1-2' -Package $package -RecordsRoot (Join-Path $root 'release-records') 2>&1 | ForEach-Object { [string]$_ })
+    $code = $LASTEXITCODE
+
+    Assert-Dlss5Equal $code 1 "The full checks did not fail: $($lines -join ' / ')"
+    Assert-Dlss5True ($lines -ccontains "FAIL the candidate suite and its coverage: $candidateReason") "The candidate step did not name its tool's refusal: $($lines -join ' / ')"
+    Assert-Dlss5True ($lines -ccontains "FAIL the baseline refresh: $baselineReason") "The baseline step did not name its tool's refusal: $($lines -join ' / ')"
+}
+
 Invoke-Dlss5Case 'publication verification scans the release record before the author commits it' {
     # The author writes the release record before the verification and commits it only before tagging, so the verifier finds it untracked
     # beside the tracked files.
