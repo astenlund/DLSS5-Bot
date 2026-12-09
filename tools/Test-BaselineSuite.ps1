@@ -1001,6 +1001,25 @@ try {
         Assert-That ((Get-Calls).Count -eq 0) "calls: $(Get-Calls)"
         Assert-That ((Get-Output).Contains('which carried 3 of its cases from earlier candidates'' runs') -and (Get-Output).Contains('ALL TESTS PASSED (4)')) "output: $(Get-Output)"
     }
+    Invoke-Case 'a case removed from a file that keeps other cases is dropped, not carried' {
+        New-StartRecord
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5One.ps1'), "Invoke-Dlss5Case 'one case' { 1 }`n")
+        $result = Invoke-Candidate
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(one\ case|main\ case)$] file=[]') "calls: $(Get-Calls)"
+        $names = @((Read-Json (Get-CandidateState))['cases'] | ForEach-Object { $_['name'] })
+        Assert-That ('reads folder' -cnotin $names -and $names.Count -eq 3) "the removed case was carried: $($names -join ', ')"
+    }
+    Invoke-Case 'the rotation tells apart case names that differ only in letter case' {
+        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-Dlss5Case 'TWO CASE' { 5 }`n"
+        New-StartRecord
+        Update-Record (Get-RecordPath) { param($record) foreach ($case in $record['cases']) { $case['ranAt'] = $(if ($case['name'] -ceq 'two case') { '20200101T000000Z' } elseif ($case['name'] -ceq 'TWO CASE') { '20240101T000000Z' } else { '20220101T000000Z' }) } }
+        $order = @((Read-Json (Get-RecordPath))['cases'] | ForEach-Object { $_['name'] }) -join ','
+        Assert-That ($order.IndexOf('two case', [StringComparison]::Ordinal) -lt $order.IndexOf('TWO CASE', [StringComparison]::Ordinal)) "the fixture does not list the older name first: $order"
+        $result = Invoke-Candidate
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(two\ case)$] file=[]') "calls: $(Get-Calls)"
+    }
 }
 finally {
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }

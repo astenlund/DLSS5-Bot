@@ -117,7 +117,7 @@ else {
     foreach ($file in $plan.ChangedFiles) { foreach ($name in @(Get-CaseNames $file)) { if (-not $selected.Contains($name)) { $selected[$name] = "$file changed inside its cases" } } }
     foreach ($name in @(Get-LiveCases)) { if (-not $selected.Contains($name)) { $selected[$name] = 'it reads live machine state' } }
     # The rotation: the cases nothing else selects, stalest first, a case the start lacks counting as stalest, ties broken by ordinal name.
-    $lastRun = @{}
+    $lastRun = [Collections.Hashtable]::new([StringComparer]::Ordinal)
     foreach ($case in $start['cases']) { $lastRun[$case['name']] = $case['ranAt'] }
     $pool = [Collections.Generic.List[string]]::new()
     foreach ($name in $declared) { if (-not $selected.Contains($name)) { $pool.Add($name) } }
@@ -135,7 +135,8 @@ else {
     $names = @($selected.Keys)
     $run = Invoke-SuiteRun -PackagePath $CandidatePath -OutputPath $OutputPath -CaseFilter (Get-CaseFilter $names) -FileFilter '' -RanAt $ranAt
     foreach ($name in $names) { if (@($run.cases | Where-Object { $_.name -ceq $name }).Count -ne 1) { throw "A selected case did not run exactly once: $name" } }
-    foreach ($case in $start['cases']) { if (-not $selected.Contains($case['name'])) { $cases.Add($case) } }
+    # As in the baseline runner, a changed file's earlier results are all dropped, so a case it no longer declares is not carried.
+    foreach ($case in $start['cases']) { if (-not $selected.Contains($case['name']) -and $case['file'] -cnotin $plan.ChangedFiles) { $cases.Add($case) } }
     foreach ($case in $run.cases) { $cases.Add($case) }
     $guards = @($run.guards)
     $notes.Add("NOTE started from ${StartFrom}: $($names.Count) cases ran at $ranAt, $($cases.Count - $run.cases.Count) carried")
