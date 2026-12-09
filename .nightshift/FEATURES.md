@@ -98,14 +98,6 @@ Run the full post-review pass as a CI job on the reviewed commit, so the publica
 
 Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
 
-## Release procedure
-
-### [Lighter post-review gate](features/lighter-post-review-gate.md)
-
-Replace the full candidate suite in `Invoke-PostReviewChecks.ps1` with a targeted set for every release (the changed cases, the carry-rule reruns, the building agent's recorded selection and a rotating 10% sample of the stalest cases), with the next baseline allowed to start from the resulting mixed record.
-
-**Requires:** none.
-
 ## Tracked in Pluri-Bot
 
 These entries concern the engine as well as this mission, so they are tracked in Pluri-Bot's backlog.
