@@ -2,15 +2,18 @@ param([Parameter(Mandatory)][string]$Tag, [string]$Package = (Join-Path $PSScrip
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# The release procedure's full checks, run once on the bytes the review cleared: the candidate suite (the targeted set that
-# Invoke-CandidateSuite.ps1 runs, merged with the results it carries from the baseline release's candidate-results.json, or every case with
-# -Full or without a usable start) and its coverage, the interop suite against the release record's interop predecessor, the host launch
-# evidence (the launch function comparison, or the candidate's own probe records when the launch functions changed) and the baseline
-# refresh with its comparison against the baseline release, and the candidate unchanged at the end. A failure here reopens review, since its
-# fix changes the bytes. When every check passes and the suite inputs still match those read before the suite ran, the merged results are
-# saved as candidate-results.json for the next release to start from; a save that fails is reported, and the checks still pass. A step that
-# runs its tool through Invoke-Dlss5ChildScript names the tool's own error when the tool fails, since a tool that stops early writes no
-# output file to point at. Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
+# The release procedure's full checks run once, on the bytes the review cleared. Their steps, in order, are the candidate suite (the
+# targeted set that Invoke-CandidateSuite.ps1 runs, merged with the results it carries from the baseline release's candidate-results.json,
+# or every case with -Full or without a usable start) and its coverage, the interop suite against the release record's interop predecessor,
+# the baseline package (the baseline release's package, which Get-ReleasePackage.ps1 obtains unless an earlier step placed it, checked
+# against the release record's SHA-256), the host launch evidence (the launch function comparison, or the candidate's own probe records
+# when the launch functions changed), the baseline refresh, the check that only the record's changed cases fail against the baseline, and at
+# the end the checks that the candidate is unchanged and that the suite inputs are still those read before the suite ran. A failure here
+# reopens review, since its fix changes the bytes. When every check passes and the suite inputs still match those read before the suite
+# ran, the merged results are saved as candidate-results.json for the next release to start from; a save that fails is reported, and the
+# checks still pass. A step that runs its tool through Invoke-Dlss5ChildScript names the tool's own error when the tool fails, since a tool
+# that stops early writes no output file to point at. Every output goes to the release's folder under the LocalAppData release-records
+# folder, outside the repository.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
