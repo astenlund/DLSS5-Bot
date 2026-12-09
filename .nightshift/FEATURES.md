@@ -92,7 +92,7 @@ Pre-dependency-analysis brainstorms live here. An entry is a draft feature whose
 
 ### [Release suite in CI](features/ci-release-suite.md)
 
-Run the full post-review pass as a CI job on the reviewed commit once the project lives in GitHub repositories, so the publication gate cites a green run instead of a local run the author waits through.
+Run the full post-review pass as a CI job on the reviewed commit, so the publication gate cites a green run instead of a local run the author waits through.
 
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
