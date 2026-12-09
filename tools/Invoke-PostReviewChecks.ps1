@@ -47,14 +47,15 @@ $candidateRun = Join-Path $folder 'candidate-run.json'
     $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1') -Arguments $arguments -Fallback "see $candidateOutput"
 }
 & $step 'the interop suite' {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-InteropSuite.ps1') -Tag $Tag -Package $Package -OutputPath (Join-Path $folder 'suite-interop.txt') -RecordsRoot $RecordsRoot | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "see $(Join-Path $folder 'suite-interop.txt')" }
+    $interopOutput = Join-Path $folder 'suite-interop.txt'
+    $arguments = @('-Tag', $Tag, '-Package', $Package, '-OutputPath', $interopOutput, '-RecordsRoot', $RecordsRoot)
+    $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Invoke-InteropSuite.ps1') -Arguments $arguments -Fallback "see $interopOutput"
 }
 $baseline = Join-Path $folder 'baseline.cmd'
 & $step 'the baseline package' {
     if (-not (Test-Path -LiteralPath $baseline -PathType Leaf)) {
-        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Get-ReleasePackage.ps1') -Tag $record.baseline.tag -Sha256 $record.baseline.sha256 -Output $baseline | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "the baseline $($record.baseline.tag) could not be obtained" }
+        $arguments = @('-Tag', $record.baseline.tag, '-Sha256', $record.baseline.sha256, '-Output', $baseline)
+        $null = Invoke-Dlss5ChildScript -Path (Join-Path $PSScriptRoot 'Get-ReleasePackage.ps1') -Arguments $arguments -Fallback "the baseline $($record.baseline.tag) could not be obtained"
     }
     elseif ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($baseline))) -cne $record.baseline.sha256) { throw "$baseline is not the published $($record.baseline.tag)" }
 }

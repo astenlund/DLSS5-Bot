@@ -364,17 +364,21 @@ Invoke-Dlss5Case 'publication child tool helper names a failing tool''s own erro
 
 Invoke-Dlss5Case 'publication full checks name a failing suite tool''s own error' {
     # A suite tool that refuses before it writes its output file, as on a coverage refusal, leaves no file for the FAIL line to point at, so
-    # the line must carry the tool's own refusal. The full checks run from a scratch copy of the release tools, where stand-ins for the two
-    # suite tools refuse with long reasons, and the record and package make the checks start; every other step fails for want of its tool.
+    # the line must carry the tool's own refusal. The full checks run from a scratch copy of the release tools, where stand-ins for the
+    # candidate suite, interop suite, baseline package and baseline suite tools refuse with long reasons, and the record and package make
+    # the checks start; every other step fails for want of its tool.
     $root = Join-Path $script:ScratchRoot 'publication-full-checks-errors'
     $tools = Join-Path $root 'tools'
     $null = New-Item -ItemType Directory -Force $tools, (Join-Path $root 'records\releases'), (Join-Path $root 'release-records')
     foreach ($name in @('Invoke-PostReviewChecks.ps1', 'Release-Common.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\tools\$name") -Destination (Join-Path $tools $name) }
-    $candidateReason = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
-    $baselineReason = New-Dlss5LongToolReason 'A case that had to rerun did not run exactly once'
+    $reasons = [ordered]@{
+        'Invoke-CandidateSuite.ps1' = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
+        'Invoke-InteropSuite.ps1' = New-Dlss5LongToolReason 'The release record of v1-2 names no interop predecessor'
+        'Get-ReleasePackage.ps1' = New-Dlss5LongToolReason 'Neither the release asset nor the tagged commit of v1-1 could be read'
+        'Invoke-BaselineSuite.ps1' = New-Dlss5LongToolReason 'A case that had to rerun did not run exactly once'
+    }
     $stub = "`$PSStyle.OutputRendering = 'Ansi'`r`nif (`$args -contains '-InputsOnly') { '{""inputs"":""fixed""}'; exit 0 }`r`nthrow '{0}'`r`n"
-    [IO.File]::WriteAllText((Join-Path $tools 'Invoke-CandidateSuite.ps1'), $stub.Replace('{0}', $candidateReason), [Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $tools 'Invoke-BaselineSuite.ps1'), $stub.Replace('{0}', $baselineReason), [Text.UTF8Encoding]::new($false))
+    foreach ($name in $reasons.Keys) { [IO.File]::WriteAllText((Join-Path $tools $name), $stub.Replace('{0}', $reasons[$name]), [Text.UTF8Encoding]::new($false)) }
     $package = Join-Path $root 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllText($package, "full checks package`r`n", [Text.UTF8Encoding]::new($false))
     $candidate = New-Dlss5PublicationCandidate -Mission 2 -Sha256 ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($package))))
@@ -386,8 +390,13 @@ Invoke-Dlss5Case 'publication full checks name a failing suite tool''s own error
     $code = $LASTEXITCODE
 
     Assert-Dlss5Equal $code 1 "The full checks did not fail: $($lines -join ' / ')"
-    Assert-Dlss5True ($lines -ccontains "FAIL the candidate suite and its coverage: $candidateReason") "The candidate step did not name its tool's refusal: $($lines -join ' / ')"
-    Assert-Dlss5True ($lines -ccontains "FAIL the baseline refresh: $baselineReason") "The baseline step did not name its tool's refusal: $($lines -join ' / ')"
+    $steps = [ordered]@{
+        'the candidate suite and its coverage' = 'Invoke-CandidateSuite.ps1'
+        'the interop suite' = 'Invoke-InteropSuite.ps1'
+        'the baseline package' = 'Get-ReleasePackage.ps1'
+        'the baseline refresh' = 'Invoke-BaselineSuite.ps1'
+    }
+    foreach ($step in $steps.Keys) { Assert-Dlss5True ($lines -ccontains "FAIL ${step}: $($reasons[$steps[$step]])") "The step $step did not name its tool's refusal: $($lines -join ' / ')" }
 }
 
 Invoke-Dlss5Case 'publication verification scans the release record before the author commits it' {
