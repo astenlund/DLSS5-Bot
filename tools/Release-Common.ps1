@@ -91,6 +91,10 @@ function ConvertFrom-Dlss5ReleaseRecord {
             $valid = $entry -is [pscustomobject] -and $target.Count -eq 1 -and $names.Count -eq 2 -and $names -ccontains 'reason'
             if ($valid) { foreach ($key in @($target[0], 'reason')) { if ($entry.$key -isnot [string] -or $entry.$key.Length -eq 0) { $valid = $false } } }
             if (-not $valid) { throw [FormatException]::new('The release record''s suite_selection holds an entry that does not name one case or one test file with a reason.') }
+            # The targeted candidate suite matches a file entry against the bare names under which the suite loads its test files.
+            if ($target[0] -ceq 'file' -and $entry.file.IndexOfAny([char[]]@('/', [char]92)) -ge 0) {
+                throw [FormatException]::new("The release record's suite_selection names the test file $($entry.file) by a path; a file entry gives the bare file name, such as Test-DLSS5Publication.ps1.")
+            }
         }
     }
     if ($null -ne $record.commit -and ([string]$record.commit) -cnotmatch '\A[0-9a-f]{40}\z') { throw [FormatException]::new('The release record''s commit is not a full commit hash.') }

@@ -310,6 +310,8 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
         'a selection entry naming a case and a file' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; file = 'Test-DLSS5Publication.ps1'; reason = 'r' }) }, 'does not name one case or one test file with a reason')
         'a selection entry without a reason' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; reason = '' }) }, 'does not name one case or one test file with a reason')
         'a selection entry naming nothing' = @(@{ suite_selection = @([ordered]@{ reason = 'r'; note = 'x' }) }, 'does not name one case or one test file with a reason')
+        'a selection file entry with a slash path' = @(@{ suite_selection = @([ordered]@{ file = 'tests/Test-DLSS5Publication.ps1'; reason = 'r' }) }, 'names the test file tests/Test-DLSS5Publication.ps1 by a path')
+        'a selection file entry with a backslash path' = @(@{ suite_selection = @([ordered]@{ file = 'tests' + [char]92 + 'Test-DLSS5Publication.ps1'; reason = 'r' }) }, ('names the test file tests' + [char]92 + 'Test-DLSS5Publication.ps1 by a path'))
     }
     foreach ($name in $rows.Keys) {
         $row = $rows[$name]
