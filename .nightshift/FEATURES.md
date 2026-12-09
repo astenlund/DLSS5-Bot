@@ -86,17 +86,24 @@ A fix that an active feature would make obsolete is carried by that feature inst
 
 A feature's readback or spec covers every carried fix, its acceptance covers every carried fix, and its history entry lists them when it ships. On a sliced feature each slice does this instead for the carried lines that name it, and those lines leave the record when that slice ships; the next slice's readback assigns a slice to any line that names none. A fix can also be split when the feature would remove only part of what it changes: the carried line holds that part and links its evidence rather than the entry that keeps the rest, so either can ship first, and when the feature, or the slice the line names, ships, that entry's pointer to the carried part is removed. When a feature is retired, deferred indefinitely or marked won't fix, each carried fix is triaged again on its own merits: if it still describes a live defect, it rejoins the entry it was split from while that entry is active, or otherwise becomes a quick win or bug entry; if not, it is dropped with a one-line reason in the feature's history entry.
 
-## Exploring
-
-Pre-dependency-analysis brainstorms live here. An entry is a draft feature whose breakout file carries `status: exploring` in its frontmatter; the design is being firmed up and a `**Requires:**` line isn't expected yet. `/nightshift:ready` lists every draft separately with a linked title and brief context in an Exploring section, never in the readiness set, and `/nightshift:exploring` renders the full draft list. When a draft firms up enough to declare its upstream gates, move it out of `## Exploring` into the appropriate themed `##` section, add the `**Requires:**` line, and drop the `status: exploring` frontmatter on the breakout file. The post-edit `/nightshift:ready` gate in `## Requires lines` is part of graduation, not a later cleanup.
+## Release process
 
 ### [Release suite in CI](features/ci-release-suite.md)
 
 Run the full post-review pass as a CI job on the reviewed commit, so the publication gate cites a green run instead of a local run the author waits through.
 
+**Requires:** none.
+
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
 Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
+
+**Requires:** none.
+**External:** publish-run logs and anonymous-latest.jsonl readings from a release published with the tools that record them.
+
+## Exploring
+
+Pre-dependency-analysis brainstorms live here. An entry is a draft feature whose breakout file carries `status: exploring` in its frontmatter; the design is being firmed up and a `**Requires:**` line isn't expected yet. `/nightshift:ready` lists every draft separately with a linked title and brief context in an Exploring section, never in the readiness set, and `/nightshift:exploring` renders the full draft list. When a draft firms up enough to declare its upstream gates, move it out of `## Exploring` into the appropriate themed `##` section, add the `**Requires:**` line, and drop the `status: exploring` frontmatter on the breakout file. The post-edit `/nightshift:ready` gate in `## Requires lines` is part of graduation, not a later cleanup.
 
 ## Tracked in Pluri-Bot
 
