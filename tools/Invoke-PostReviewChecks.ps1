@@ -8,8 +8,9 @@ $ErrorActionPreference = 'Stop'
 # evidence (the launch function comparison, or the candidate's own probe records when the launch functions changed) and the baseline
 # refresh with its comparison against the baseline release, and the candidate unchanged at the end. A failure here reopens review, since its
 # fix changes the bytes. When every check passes and the suite inputs still match those read before the suite ran, the merged results are
-# saved as candidate-results.json for the next release to start from; a save that fails is reported, and the checks still pass. A step whose
-# tool fails names the tool's own error, since a tool that stops early writes no output file to point at. Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
+# saved as candidate-results.json for the next release to start from; a save that fails is reported, and the checks still pass. A step that
+# runs its tool through Invoke-Dlss5ChildScript names the tool's own error when the tool fails, since a tool that stops early writes no
+# output file to point at. Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag

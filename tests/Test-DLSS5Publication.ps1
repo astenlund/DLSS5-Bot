@@ -331,8 +331,8 @@ function New-Dlss5LongToolReason {
 }
 
 Invoke-Dlss5Case 'publication child tool helper names a failing tool''s own error' {
-    # The full checks run each suite tool through Invoke-Dlss5ChildScript, and a tool that throws before it writes its output file must still
-    # name its reason. The child colors its error view, as a console that takes color codes makes it do, and the view wraps the long message.
+    # A full-checks step that runs its tool through Invoke-Dlss5ChildScript must still name the tool's reason when the tool throws before it
+    # writes its output file. The child colors its error view, as a console that takes color codes makes it do, and the view wraps the long message.
     $folder = Join-Path $script:ScratchRoot 'release-child-script'
     $null = New-Item -ItemType Directory -Force $folder
     $reason = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
