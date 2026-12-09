@@ -288,6 +288,9 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
     $release = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }
     $valid = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate (New-Dlss5PublicationCandidate -Mission 2) -Fields @{ baseline = $release; interop_predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; canonical_before = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; failed_predecessors = @([ordered]@{ tag = 'v1-1'; sha256 = ('2' * 64); failed = 'live-check' }) }) -Tag 'v1-2'
     Assert-Dlss5Equal $valid.baseline.source 'release' 'A successor''s release record was refused.'
+    $selection = @([ordered]@{ case = 'a case'; reason = 'the engine change reaches it' }, [ordered]@{ file = 'Test-DLSS5Publication.ps1'; reason = 'the release tool changed' })
+    Assert-Dlss5Equal @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = $selection }) -Tag 'v1-1').suite_selection).Count 2 'A release record with a selection was refused.'
+    Assert-Dlss5Equal @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = @() }) -Tag 'v1-1').suite_selection).Count 0 'A release record with an empty selection was refused.'
     $rows = [ordered]@{
         'another tag' = @(@{ tag = 'v1-2' }, 'names the tag v1-2, not v1-1')
         'another schema' = @(@{ schema = 2 }, 'is not of schema 1')
@@ -303,6 +306,10 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
         'an outcome other than pass or fail' = @(@{ outcomes = [ordered]@{ readback = 'skipped' } }, 'outcome readback is not a known check')
         'a short commit' = @(@{ commit = 'abc123' }, 'commit is not a full commit hash')
         'a list that is not a list' = @(@{ changed_cases = 'none' }, 'changed_cases is not a list')
+        'a selection that is not a list' = @(@{ suite_selection = 'none' }, 'suite_selection is not a list')
+        'a selection entry naming a case and a file' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; file = 'Test-DLSS5Publication.ps1'; reason = 'r' }) }, 'does not name one case or one test file with a reason')
+        'a selection entry without a reason' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; reason = '' }) }, 'does not name one case or one test file with a reason')
+        'a selection entry naming nothing' = @(@{ suite_selection = @([ordered]@{ reason = 'r'; note = 'x' }) }, 'does not name one case or one test file with a reason')
     }
     foreach ($name in $rows.Keys) {
         $row = $rows[$name]

@@ -1,24 +1,27 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$Package = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'))
+param([Parameter(Mandatory)][string]$Tag, [string]$Package = (Join-Path $PSScriptRoot '..\build\DLSS5-Bot.cmd'), [string]$RecordsRoot = (Join-Path $env:LOCALAPPDATA 'Pluri-Bot\release-records'), [switch]$Full)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# The release procedure's full checks, run once on the bytes the review cleared: the full candidate suite and its coverage, the interop suite
-# against the release record's interop predecessor, the host launch evidence (the launch function comparison, or the candidate's own probe
-# records when the launch functions changed) and the baseline refresh with its comparison against the baseline release, and the
-# candidate unchanged at the end. A failure here reopens review, since its fix changes the bytes. When every
-# check passes, the candidate suite's per-case results are saved as candidate-results.json for the next release's baseline to start from.
+# The release procedure's full checks, run once on the bytes the review cleared: the candidate suite (the targeted set that
+# Invoke-CandidateSuite.ps1 runs, merged with the results it carries from the baseline release's candidate-results.json, or every case with
+# -Full or without a usable start) and its coverage, the interop suite against the release record's interop predecessor, the host launch
+# evidence (the launch function comparison, or the candidate's own probe records when the launch functions changed) and the baseline
+# refresh with its comparison against the baseline release, and the candidate unchanged at the end. A failure here reopens review, since its
+# fix changes the bytes. When every check passes, the merged results are saved as candidate-results.json for the next release to start from.
 # Every output goes to the release's folder under the LocalAppData release-records folder, outside the repository.
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $record = Read-Dlss5ReleaseRecord -Repository $repository -Tag $Tag
 if ([string](Get-Dlss5RecordField $record.outcomes 'review') -cne 'pass') { throw "The release record of $Tag records no passing review, so the full checks do not run." }
 if ($record.baseline.source -cne 'release') { throw "The baseline of $Tag is not a release, so the full checks do not run; only v1-1 took the legacy fixture." }
+# An empty selection is a statement the reviewer saw, so a record without the field is refused rather than read as one.
+if (-not $Full -and $null -eq $record.PSObject.Properties['suite_selection']) { throw "The release record of $Tag has no suite_selection, so the targeted candidate suite cannot run; record the selection, or give -Full." }
 $Package = [IO.Path]::GetFullPath($Package)
 $hash = { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Package))) }
 if ((& $hash) -cne $record.package_sha256) { throw "The package $(& $hash) is not the reviewed candidate $($record.package_sha256)." }
 $folder = Join-Path $RecordsRoot $Tag
 $null = New-Item -ItemType Directory -Force -Path $folder
-# A filter left in the environment would turn the full run into a partial one.
+# A filter left in the environment would narrow every suite run below.
 foreach ($name in @('DLSS5_TEST_CASE_FILTER', 'DLSS5_TEST_FILE_FILTER')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
 # The saved candidate results name the suite inputs as they are when saved, so those inputs must be the ones the suite ran against.
 $inputsBefore = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -BaselinePath $Package -InputsOnly | Out-String).Trim()
@@ -30,13 +33,17 @@ $step = {
     catch { $failures.Add($Name); "FAIL ${Name}: $($_.Exception.Message)" }
 }
 $candidateOutput = Join-Path $folder 'suite-candidate.txt'
-& $step 'the full candidate suite' {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-Suite.ps1') -UpdaterPath $Package -OutputPath $candidateOutput | Out-Null
+$candidateRun = Join-Path $folder 'candidate-run.json'
+& $step 'the candidate suite and its coverage' {
+    $arguments = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1'), '-CandidatePath', $Package, '-OutputPath', $candidateOutput, '-StatePath', $candidateRun)
+    if ($Full) { $arguments += '-Full' }
+    else {
+        $selection = Join-Path $folder 'suite-selection.json'
+        [IO.File]::WriteAllText($selection, ([ordered]@{ changed_cases = @($record.changed_cases); suite_selection = @($record.suite_selection) } | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+        $arguments += @('-SelectionPath', $selection, '-StartFrom', (Join-Path $RecordsRoot ($record.baseline.tag + '\candidate-results.json')), '-StartSha256', $record.baseline.sha256)
+    }
+    & pwsh @arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "see $candidateOutput" }
-}
-& $step 'the candidate suite covers every declared case' {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -BaselinePath $Package -RecordFrom $candidateOutput -ValidateOnly | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'the candidate output is not a complete, passing full run' }
 }
 & $step 'the interop suite' {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-InteropSuite.ps1') -Tag $Tag -Package $Package -OutputPath (Join-Path $folder 'suite-interop.txt') -RecordsRoot $RecordsRoot | Out-Null
@@ -75,6 +82,6 @@ $baselineOutput = Join-Path $folder 'suite-baseline.txt'
 }
 if ($failures.Count -gt 0) { "$($failures.Count) FULL CHECKS FAILED; the fix reopens review"; exit 1 }
 $inputsSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($inputsBefore)))
-& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -BaselinePath $Package -RecordFrom $candidateOutput -RecordPath (Join-Path $folder 'candidate-results.json') -ExpectedInputsSha256 $inputsSha256
-if ($LASTEXITCODE -ne 0) { 'NOTE the candidate results could not be saved, so the next release''s baseline is a full run' }
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1') -CandidatePath $Package -SaveFrom $candidateRun -RecordPath (Join-Path $folder 'candidate-results.json') -ExpectedInputsSha256 $inputsSha256
+if ($LASTEXITCODE -ne 0) { 'NOTE the candidate results could not be saved, so the next release''s candidate and baseline suites are full runs' }
 'ALL FULL CHECKS PASSED'

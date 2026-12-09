@@ -81,6 +81,18 @@ function ConvertFrom-Dlss5ReleaseRecord {
     if ($baseline.source -ceq 'fixture' -and $null -ne $record.interop_predecessor) { throw [FormatException]::new('A release whose baseline is the fixture has no interop predecessor.') }
     if ($baseline.source -ceq 'release' -and ($null -eq $record.interop_predecessor -or $record.interop_predecessor.tag -cne $baseline.tag -or $record.interop_predecessor.sha256 -cne $baseline.sha256)) { throw [FormatException]::new('A release whose baseline is a release takes that release as its interop predecessor.') }
     foreach ($name in $record.changed_cases) { if ($name -isnot [string] -or $name.Length -eq 0) { throw [FormatException]::new('The release record lists a changed case without a name.') } }
+    # The agent's choice of cases for the targeted candidate suite. Records written before the field existed, v1-1's among them, lack it; the
+    # full checks refuse such a record unless they run every case.
+    if ($null -ne $record.PSObject.Properties['suite_selection']) {
+        if ($null -eq $record.suite_selection -or $record.suite_selection -isnot [array]) { throw [FormatException]::new("The release record's suite_selection is not a list.") }
+        foreach ($entry in $record.suite_selection) {
+            $names = @(if ($entry -is [pscustomobject]) { $entry.PSObject.Properties.Name })
+            $target = @($names | Where-Object { $_ -cin @('case', 'file') })
+            $valid = $entry -is [pscustomobject] -and $target.Count -eq 1 -and $names.Count -eq 2 -and $names -ccontains 'reason'
+            if ($valid) { foreach ($key in @($target[0], 'reason')) { if ($entry.$key -isnot [string] -or $entry.$key.Length -eq 0) { $valid = $false } } }
+            if (-not $valid) { throw [FormatException]::new('The release record''s suite_selection holds an entry that does not name one case or one test file with a reason.') }
+        }
+    }
     if ($null -ne $record.commit -and ([string]$record.commit) -cnotmatch '\A[0-9a-f]{40}\z') { throw [FormatException]::new('The release record''s commit is not a full commit hash.') }
     if ($null -eq $record.outcomes -or $record.outcomes -isnot [pscustomobject]) { throw [FormatException]::new('The release record''s outcomes are not an object.') }
     foreach ($property in @($record.outcomes.PSObject.Properties)) {

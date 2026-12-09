@@ -1,8 +1,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Exercises Invoke-BaselineSuite.ps1, Compare-BaselineFailures.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and the case selection of the suite's Test-DLSS5Adder.ps1 against fixtures and stubbed runners, so it needs no console window and no real suite run.
+# Exercises Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1, Compare-BaselineFailures.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and the case selection of the suite's Test-DLSS5Adder.ps1 against fixtures and stubbed runners, so it needs no console window and no real suite run.
 $script = Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1'
+$candidateScript = Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1'
 $compareScript = Join-Path $PSScriptRoot 'Compare-BaselineFailures.ps1'
 $suitePath = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', 'tests', 'Test-DLSS5Adder.ps1'))
 $root = Join-Path ([IO.Path]::GetTempPath()) ('dlss5-baseline-test-' + [Guid]::NewGuid().ToString('N'))
@@ -17,7 +18,9 @@ $fileFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_FILE_FILTER')
 Add-Content -LiteralPath $env:FAKE_CALLS -Value "case=[$caseFilter] file=[$fileFilter]"
 $lines = [Collections.Generic.List[string]]::new()
 $passed = 0
-$failed = 1
+# A guard failure of a missing feature is reported unless FAKE_GUARD is 0, as for a candidate that has every feature.
+$guard = $env:FAKE_GUARD -ne '0'
+$failed = $(if ($guard) { 1 } else { 0 })
 # Reports the cases the fixture files declare, as the real suite does, failing those FAKE_FAILING names; a file with a guard stops before its cases.
 $table = @(foreach ($path in @([IO.Directory]::GetFiles($env:FAKE_TESTS, 'Test-DLSS5*.ps1') | Sort-Object)) {
     $text = [IO.File]::ReadAllText($path)
@@ -36,7 +39,7 @@ foreach ($row in $table) {
     if ($row.o -eq 'FAIL') { $lines.Add("FAIL $($row.n): boom") }
 }
 if ($env:FAKE_MODE -eq 'late') { $lines.Add("$failed FAILED, $passed PASSED") }
-$lines.Add('FAIL guard for a missing feature: no such function')
+if ($guard) { $lines.Add('FAIL guard for a missing feature: no such function') }
 if ($env:FAKE_MODE -eq 'miscount') { $lines.Add('9 FAILED, 9 PASSED') }
 elseif ($env:FAKE_MODE -notin @('incomplete', 'late')) { $lines.Add("$failed FAILED, $passed PASSED") }
 [IO.File]::WriteAllLines($OutputPath, $lines)
@@ -87,6 +90,7 @@ function Invoke-Baseline {
     $env:FAKE_MS = $Ms
     $env:FAKE_FAILING = $Failing
     $env:FAKE_MODE = $Mode
+    $env:FAKE_GUARD = '1'
     $env:FAKE_CALLS = Join-Path $root 'calls.txt'
     $env:FAKE_TESTS = $tests
     [IO.File]::WriteAllText($env:FAKE_CALLS, '')
@@ -172,6 +176,74 @@ function Invoke-RealCaseSelection {
         $env:DLSS5_TEST_FILE_FILTER = ''
     }
     return @{ Ran = (@($output | Where-Object { $_ -cmatch '^PASS ' } | ForEach-Object { $_.Substring(5) }) -join ','); Announced = (@($output | Where-Object { $_ -cmatch '^RUN ' }).Count) }
+}
+
+function Set-Package {
+    param([string]$Name, [string]$Content)
+    [IO.File]::WriteAllText((Join-Path $root $Name), $Content)
+}
+
+function Get-PackageSha256 {
+    param([string]$Name)
+    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $root $Name))))
+}
+
+function Get-CandidateState { return Join-Path $root 'candidate-run.json' }
+
+function Get-CandidateOutput { return [IO.File]::ReadAllText((Join-Path $root 'candidate-out.txt')) }
+
+function Get-SavedPath { return Join-Path $root 'record/saved-results.json' }
+
+function Read-Json {
+    param([string]$Path)
+    return [IO.File]::ReadAllText($Path) | ConvertFrom-Json -AsHashtable -Depth 10
+}
+
+# Runs the candidate suite against candidate.cmd with the fixture's paths, starting from the fixture's candidate record of -StartPackage's bytes,
+# with the given changed cases and selection unless -NoSelection is given. The fake runner reports no guard failure unless -Guard is given.
+function Invoke-Candidate {
+    param([string[]]$Changed = @(), [object[]]$Selection = @(), [string]$StartPackage = 'previous.cmd', [string]$Failing = '', [switch]$Full, [switch]$NoSelection, [switch]$Guard)
+    $env:FAKE_MS = '50'
+    $env:FAKE_FAILING = $Failing
+    $env:FAKE_MODE = ''
+    $env:FAKE_GUARD = $(if ($Guard) { '1' } else { '0' })
+    $env:FAKE_CALLS = Join-Path $root 'calls.txt'
+    $env:FAKE_TESTS = $tests
+    [IO.File]::WriteAllText($env:FAKE_CALLS, '')
+    foreach ($path in @((Get-CandidateState), (Join-Path $root 'candidate-out.txt'))) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', $candidateScript, '-CandidatePath', (Join-Path $root 'candidate.cmd'), '-OutputPath', (Join-Path $root 'candidate-out.txt'), '-StatePath', (Get-CandidateState), '-TestsPath', $tests, '-RunnerPath', (Join-Path $root 'runner.ps1'), '-ConsoleRecordPath', (Join-Path $root 'console-record.json'))
+    if ($Full) { $arguments += '-Full' }
+    else {
+        $arguments += @('-StartFrom', (Get-RecordPath), '-StartSha256', (Get-PackageSha256 $StartPackage))
+        if (-not $NoSelection) {
+            $selectionPath = Join-Path $root 'selection.json'
+            [IO.File]::WriteAllText($selectionPath, ([ordered]@{ changed_cases = @($Changed); suite_selection = @($Selection) } | ConvertTo-Json -Depth 10))
+            $arguments += @('-SelectionPath', $selectionPath)
+        }
+    }
+    $output = & pwsh @arguments 2>&1
+    return @{ Code = $LASTEXITCODE; Text = ($output -join "`n") }
+}
+
+# Records a full candidate run of previous.cmd as the fixture's candidate record, the start of the next candidate, candidate.cmd.
+function New-StartRecord {
+    Set-Package 'previous.cmd' 'previous'
+    Copy-Item -LiteralPath (Join-Path $root 'previous.cmd') -Destination (Join-Path $root 'candidate.cmd') -Force
+    $result = Invoke-Candidate -Full
+    if ($result.Code -ne 0) { throw "the start record could not be made: $($result.Text)" }
+    Copy-Item -LiteralPath (Get-CandidateState) -Destination (Get-RecordPath) -Force
+    Set-Package 'candidate.cmd' 'candidate'
+}
+
+function Get-CandidateInputsSha256 {
+    $inputs = (& pwsh -NoProfile -NonInteractive -File $script -BaselinePath (Join-Path $root 'candidate.cmd') -TestsPath $tests -RunnerPath (Join-Path $root 'runner.ps1') -InputsOnly | Out-String).Trim()
+    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($inputs)))
+}
+
+function Invoke-Save {
+    param([string]$ExpectedInputsSha256)
+    $output = & pwsh -NoProfile -NonInteractive -File $candidateScript -CandidatePath (Join-Path $root 'candidate.cmd') -TestsPath $tests -RunnerPath (Join-Path $root 'runner.ps1') -SaveFrom (Get-CandidateState) -RecordPath (Get-SavedPath) -ExpectedInputsSha256 $ExpectedInputsSha256 2>&1
+    return @{ Code = $LASTEXITCODE; Text = ($output -join "`n") }
 }
 
 function Assert-That {
@@ -806,6 +878,128 @@ try {
     Invoke-Case 'the baseline failure check refuses an output that did not finish' {
         $result = Invoke-Compare -Lines @('FAIL one case: boom', 'TIME 7 FAIL Test-DLSS5One.ps1 one case') -Expected @('one case')
         Assert-That ($result.Code -ne 0 -and $result.Text.Contains('did not finish')) "exit $($result.Code): $($result.Text)"
+    }
+    Invoke-Case 'a candidate starts from a record without ranOn and runs only the stalest case as its sample' {
+        [void](Invoke-Record)
+        Update-Record (Get-RecordPath) { param($record) foreach ($case in $record['cases']) { $case.Remove('ranOn') } }
+        Set-Package 'candidate.cmd' 'candidate'
+        $result = Invoke-Candidate -StartPackage 'baseline.cmd'
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(main\ case)$] file=[]') "calls: $(Get-Calls)"
+        $text = Get-CandidateOutput
+        Assert-That ($text.Contains("NOTE started from $(Get-RecordPath): 1 cases ran at") -and $text.Contains(', 3 carried')) "output: $text"
+        Assert-That ($text.Contains('NOTE ran: rotation: last ran on candidate bytes at')) 'the sample note is missing'
+        $state = Read-Json (Get-CandidateState)
+        Assert-That ($state['inputs']['baseline'] -ceq (Get-PackageSha256 'candidate.cmd')) 'the record does not name the candidate'
+        $byName = @{}
+        foreach ($case in $state['cases']) { $byName[$case['name']] = $case['ranOn'] }
+        Assert-That ($byName['main case'] -ceq (Get-PackageSha256 'candidate.cmd')) 'the sampled case does not record the candidate'
+        Assert-That ($byName['two case'] -ceq (Get-PackageSha256 'baseline.cmd')) 'a carried case without ranOn does not read as run on its record''s package'
+    }
+    Invoke-Case 'the targeted set unites the selected cases and files, the changed cases and the sample' {
+        New-StartRecord
+        $selection = @([ordered]@{ case = 'reads folder'; reason = 'the engine change reads the folder' }, [ordered]@{ file = 'Test-DLSS5Two.ps1'; reason = 'the mission change' })
+        $result = Invoke-Candidate -Changed @('one case', 'guard cases') -Selection $selection
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(reads\ folder|two\ case|one\ case|main\ case)$] file=[]') "calls: $(Get-Calls)"
+        $text = Get-CandidateOutput
+        Assert-That $text.Contains('NOTE ran: selected: the engine change reads the folder: reads folder') 'the case selection note is missing'
+        Assert-That $text.Contains('NOTE ran: selected with Test-DLSS5Two.ps1: the mission change: two case') 'the file selection note is missing'
+        Assert-That $text.Contains('NOTE ran: the release changed it: one case') 'the changed case note is missing'
+        Assert-That $text.Contains('NOTE not run as a changed case: no loaded test file declares guard cases') 'the undeclared changed case is not named'
+    }
+    Invoke-Case 'the carry rules rerun a changed file and a live-input case, and a shared change runs everything' {
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-Dlss5Case 'two case' { 3 }`nInvoke-Dlss5Case 'live case' {`n    # live-input: this machine`n    4`n}`n")
+        New-StartRecord
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        $result = Invoke-Candidate
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(one\ case|reads\ folder|added|live\ case|main\ case)$] file=[]') "file and live: $(Get-Calls)"
+        Assert-That ((Get-CandidateOutput).Contains('NOTE ran: Test-DLSS5One.ps1 changed inside its cases: added')) 'the file rerun note is missing'
+        Assert-That ((Get-CandidateOutput).Contains('NOTE carried: 1 cases of Test-DLSS5Two.ps1')) 'the carried case is not named'
+        Add-ToFile 'Test-DLSS5Two.ps1' "function Get-Other { 5 }`n"
+        $result = Invoke-Candidate
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "shared: $(Get-Calls)"
+        Assert-That ((Get-CandidateOutput).Contains('code the cases share changed; nothing carried')) 'the full run does not say why'
+    }
+    Invoke-Case 'the rotation takes the stalest unselected cases, rounds its share up and runs what is left when fewer remain' {
+        Add-ToFile 'Test-DLSS5Two.ps1' ((1..7 | ForEach-Object { "Invoke-Dlss5Case 'extra $_' { $_ }`n" }) -join '')
+        New-StartRecord
+        $result = Invoke-Candidate
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(extra\ 1|extra\ 2)$] file=[]') "eleven cases sample two, by name on a tie: $(Get-Calls)"
+        Update-Record (Get-RecordPath) { param($record) foreach ($case in $record['cases']) { $case['ranAt'] = $(if ($case['name'] -ceq 'two case') { '20200101T000000Z' } elseif ($case['name'] -ceq 'reads folder') { '20210101T000000Z' } else { '20220101T000000Z' }) } }
+        $result = Invoke-Candidate
+        Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(two\ case|reads\ folder)$] file=[]') "stalest first: $(Get-Calls)"
+        $selection = @([ordered]@{ file = 'Test-DLSS5Two.ps1'; reason = 'r' }, [ordered]@{ case = 'main case'; reason = 'r' }, [ordered]@{ case = 'one case'; reason = 'r' })
+        $result = Invoke-Candidate -Selection $selection
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls)[0].Contains('|reads\ folder)$]') -and (Get-CandidateOutput).Contains(', 0 carried')) "fewer left than the sample: $(Get-Calls)"
+    }
+    Invoke-Case 'the candidate suite runs every case when asked, or when its start is missing, of other bytes, failing or stopped by a guard' {
+        $fallbacks = [ordered]@{
+            'requested' = { Invoke-Candidate -Full }
+            'it is missing or is not a readable record' = { [IO.File]::Delete((Get-RecordPath)); Invoke-Candidate }
+            'it records other baseline bytes' = { Invoke-Candidate -StartPackage 'candidate.cmd' }
+            'it records a failing case' = { Update-Record (Get-RecordPath) { param($record) $record['cases'][0]['outcome'] = 'FAIL' }; Invoke-Candidate }
+            'it records a guard failure' = { Update-Record (Get-RecordPath) { param($record) $record['guards'] = @('FAIL guard for a missing feature: no such function') }; Invoke-Candidate }
+        }
+        foreach ($why in $fallbacks.Keys) {
+            New-StartRecord
+            $result = & $fallbacks[$why]
+            Assert-That ($result.Code -eq 0) "${why}: exit $($result.Code): $($result.Text)"
+            Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "${why}: calls: $(Get-Calls)"
+            Assert-That ((Get-CandidateOutput) -cmatch "NOTE full run at \S+: .*$([regex]::Escape($why)); nothing carried") "${why}: output: $(Get-CandidateOutput)"
+        }
+    }
+    Invoke-Case 'the candidate suite refuses a missing or unknown selection and runs nothing' {
+        New-StartRecord
+        $refusals = [ordered]@{
+            'Give -SelectionPath' = { Invoke-Candidate -NoSelection }
+            'do not declare: no such case' = { Invoke-Candidate -Selection @([ordered]@{ case = 'no such case'; reason = 'r' }) }
+            'does not load: Test-DLSS5None.ps1' = { Invoke-Candidate -Selection @([ordered]@{ file = 'Test-DLSS5None.ps1'; reason = 'r' }) }
+            'names neither one case nor one file' = { Invoke-Candidate -Selection @([ordered]@{ case = 'main case'; file = 'Test-DLSS5Two.ps1'; reason = 'r' }) }
+            'gives no reason' = { Invoke-Candidate -Selection @([ordered]@{ case = 'main case'; reason = '' }) }
+        }
+        foreach ($message in $refusals.Keys) {
+            $result = & $refusals[$message]
+            Assert-That ($result.Code -ne 0 -and $result.Text.Contains($message)) "${message}: exit $($result.Code): $($result.Text)"
+            Assert-That ((Get-Calls).Count -eq 0) "${message}: calls: $(Get-Calls)"
+            Assert-That (-not [IO.File]::Exists((Get-CandidateState))) "${message}: wrote results"
+        }
+    }
+    Invoke-Case 'a failing candidate case or guard fails the candidate suite and writes no results' {
+        New-StartRecord
+        $result = Invoke-Candidate -Failing 'main case'
+        Assert-That ($result.Code -ne 0) 'a failing candidate passed'
+        Assert-That ((Get-CandidateOutput).Contains('FAIL main case: boom')) 'the failure is not in the output'
+        Assert-That (-not [IO.File]::Exists((Get-CandidateState))) 'wrote results for a failing candidate'
+        $result = Invoke-Candidate -Full -Guard
+        Assert-That ($result.Code -ne 0 -and (Get-CandidateOutput).Contains('FAIL guard for a missing feature')) 'a guard failure passed'
+        Assert-That (-not [IO.File]::Exists((Get-CandidateState))) 'wrote results for a guarded candidate'
+    }
+    Invoke-Case 'saving candidate results refuses other inputs and saves a merged record the next baseline starts from' {
+        New-StartRecord
+        [void](Invoke-Candidate)
+        $inputs = Get-CandidateInputsSha256
+        Add-ToFile 'Hold-DLSS5Guard.ps1' "`n'changed holder'"
+        $refused = Invoke-Save -ExpectedInputsSha256 $inputs
+        Assert-That ($refused.Code -ne 0 -and $refused.Text.Contains('The suite inputs changed before the results could be saved.')) "changed inputs: $($refused.Text)"
+        $refused = Invoke-Save -ExpectedInputsSha256 (Get-CandidateInputsSha256)
+        Assert-That ($refused.Code -ne 0 -and $refused.Text.Contains('recorded against other inputs')) "results of other inputs: $($refused.Text)"
+        Assert-That (-not [IO.File]::Exists((Get-SavedPath))) 'saved refused results'
+        Initialize-Fixture
+        New-StartRecord
+        [void](Invoke-Candidate)
+        $saved = Invoke-Save -ExpectedInputsSha256 (Get-CandidateInputsSha256)
+        Assert-That ($saved.Code -eq 0 -and $saved.Text.Contains('4 passing cases, 3 of them carried')) "save: $($saved.Text)"
+        # The candidate becomes the next release's baseline, which starts from the saved mixed record and carries its carried cases as passing.
+        Copy-Item -LiteralPath (Get-SavedPath) -Destination (Get-RecordPath) -Force
+        Copy-Item -LiteralPath (Join-Path $root 'candidate.cmd') -Destination (Join-Path $root 'baseline.cmd') -Force
+        $result = Invoke-Baseline -Ms 200
+        Assert-That ($result.Code -eq 0) "baseline exit $($result.Code): $($result.Text)"
+        Assert-That ((Get-Calls).Count -eq 0) "calls: $(Get-Calls)"
+        Assert-That ((Get-Output).Contains('which carried 3 of its cases from earlier candidates'' runs') -and (Get-Output).Contains('ALL TESTS PASSED (4)')) "output: $(Get-Output)"
     }
 }
 finally {
