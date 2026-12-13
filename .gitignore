@@ -6,6 +6,8 @@
 # Nightshift run state is local to each machine.
 /.nightshift/runs/
 /.nightshift/setup/
+# The unwrap lock belongs to one clone, and another clone refuses it.
+/.nightshift/**/.nightshift-unwrap-lock.sqlite
 # Notes between this project and Pluri-Bot pass between clones on one machine.
 /.nightshift/inbox/
 # The author's local notes, such as work that concerns only the author's machine.
