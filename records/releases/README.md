@@ -9,7 +9,7 @@ The author writes the record before verifying the candidate, and records `review
 | `schema` | `1` |
 | `tag` | The release tag, `v<engine>-<mission>`. |
 | `engine_version`, `mission_version` | The pair the tag names, which the package embeds. |
-| `pluri_bot_tag` | The tag of the Pluri-Bot release whose engine the package carries, `v<engine>`. Once that release is published, `engine/pin.json` names it. For a tree build of an engine change, the field holds the tag planned for that engine release, while the pin still names the previous engine release until the author updates the pin after the Pluri-Bot release. |
+| `pluri_bot_tag` | The tag of the Pluri-Bot release whose engine the package carries, `v<engine>`. A release carries only a published engine, so the field holds the tag that `engine/pin.json` names. A tree build tests an unreleased engine and is never published. |
 | `package_sha256`, `engine_sha256`, `mission_sha256` | The reviewed candidate: the package's SHA-256, its engine hash and its mission hash. |
 | `baseline` | The previous release's bytes the baseline suite runs against: `{"source": "release", "tag": ..., "sha256": ...}`, the latest release that passed both its readback and its live check, whose bytes come from its release asset or the reassembly of its tagged commit and must match that SHA-256. Only v1-1, the first release of the new line, holds `{"source": "fixture", "path": "tests/fixtures/DLSS5-ADDER.v67.cmd", "sha256": ...}`, which the tools still read in its record and refuse in any other. |
 | `interop_predecessor` | The release whose updater the interop suite runs against the candidate: the same release as the baseline. Only v1-1's record holds `null`, since no legacy copy updates to the new line. |
