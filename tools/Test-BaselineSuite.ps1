@@ -16,6 +16,7 @@ param([string]$UpdaterPath, [string]$OutputPath)
 $caseFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_CASE_FILTER')
 $fileFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_FILE_FILTER')
 Add-Content -LiteralPath $env:FAKE_CALLS -Value "case=[$caseFilter] file=[$fileFilter]"
+if ($env:FAKE_PACKAGE) { [IO.File]::WriteAllText($env:FAKE_PACKAGE, [IO.Path]::GetFileName($UpdaterPath) + '|' + [IO.File]::ReadAllText($UpdaterPath)) }
 $lines = [Collections.Generic.List[string]]::new()
 $passed = 0
 # A guard failure of a missing feature is reported unless FAKE_GUARD is 0, as for a candidate that has every feature.
@@ -93,6 +94,7 @@ function Invoke-Baseline {
     $env:FAKE_GUARD = '1'
     $env:FAKE_CALLS = Join-Path $root 'calls.txt'
     $env:FAKE_TESTS = $tests
+    $env:FAKE_PACKAGE = Join-Path $root 'package.txt'
     [IO.File]::WriteAllText($env:FAKE_CALLS, '')
     $arguments = @('-NoProfile', '-NonInteractive', '-File', $script, '-BaselinePath', (Join-Path $root 'baseline.cmd'), '-OutputPath', (Join-Path $root 'out.txt'), '-StatePath', (Join-Path $root 'state.json'), '-TestsPath', $tests, '-RunnerPath', (Join-Path $root 'runner.ps1'), '-ConsoleRecordPath', (Join-Path $root 'console-record.json'))
     if (-not $NoStart) { $arguments += @('-StartFrom', $StartFrom) }
@@ -273,6 +275,14 @@ try {
         Assert-That $text.Contains('2 FAILED, 3 PASSED') 'summary wrong'
         Assert-That $text.Contains('NOTE full run') 'note missing'
         Assert-That $text.Contains('SLOW 100 ms main case') 'the slowest cases are not listed'
+    }
+    Invoke-Case 'a package stored under another name runs as the name its mission declares' {
+        # The cases expect a package's messages to name DLSS5-Bot.cmd, so the release folder's baseline.cmd runs from a copy under that name.
+        $result = Invoke-Baseline -Ms 100
+        Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
+        $seen = [IO.File]::ReadAllText((Join-Path $root 'package.txt'))
+        Assert-That ($seen -ceq 'DLSS5-Bot.cmd|baseline') "the runner was given $seen"
+        Assert-That (-not [IO.Directory]::Exists((Join-Path $root 'out.txt.package'))) 'the copy under the declared name was left behind'
     }
     Invoke-Case 'with no change nothing runs and every result is carried' {
         [void](Invoke-Baseline -Ms 100)

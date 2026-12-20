@@ -22,6 +22,8 @@ Set-StrictMode -Version Latest
 
 $script:ResultsSchema = 1
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
+# The file name that the mission declares, which a package must run under for the cases' expected messages; Release-Common.ps1 holds the same name.
+$script:SuitePackageName = 'DLSS5-Bot.cmd'
 $script:FixturePattern = '(?<quote>[''"])(?<path>fixtures[\\/][^''"]+)\k<quote>'
 
 function Get-Sha256 {
@@ -273,18 +275,29 @@ function ConvertFrom-SuiteOutput {
 }
 
 # Runs the suite against a package through the off-screen runner and parses its output; the filters select cases as Invoke-Suite.ps1 does.
+# A package names itself in its messages by the name it runs under, and the cases expect the name its mission declares, so a package
+# stored under another name, such as a release folder's baseline.cmd, runs from a copy under that name beside the output.
 function Invoke-SuiteRun {
     param([string]$PackagePath, [string]$OutputPath, [string]$CaseFilter, [string]$FileFilter, [string]$RanAt)
 
     $partial = "$OutputPath.partial"
     if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
+    $staging = "$OutputPath.package"
+    $runPath = $PackagePath
+    if ([IO.Path]::GetFileName($PackagePath) -cne $script:SuitePackageName) {
+        if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }
+        [void][IO.Directory]::CreateDirectory($staging)
+        $runPath = Join-Path $staging $script:SuitePackageName
+        [IO.File]::Copy($PackagePath, $runPath)
+    }
     $env:DLSS5_TEST_CASE_FILTER = $CaseFilter
     $env:DLSS5_TEST_FILE_FILTER = $FileFilter
     # The call shape of Invoke-Suite.ps1, with both paths absolute.
-    try { & pwsh -NoProfile -File $RunnerPath -UpdaterPath $PackagePath -OutputPath $partial | Out-Null }
+    try { & pwsh -NoProfile -File $RunnerPath -UpdaterPath $runPath -OutputPath $partial | Out-Null }
     finally {
         $env:DLSS5_TEST_CASE_FILTER = ''
         $env:DLSS5_TEST_FILE_FILTER = ''
+        if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }
     }
     # A suite exit code cannot show this, because failures exit nonzero whether or not the host was restored.
     if ([IO.File]::Exists($ConsoleRecordPath)) { throw "The runner did not restore the console host; run Invoke-SuiteOffscreen.ps1 -RestoreOnly. The run's output is at $partial." }
