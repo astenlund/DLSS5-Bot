@@ -222,6 +222,10 @@ if ($RestoreOnly) {
     return
 }
 if ([string]::IsNullOrWhiteSpace($UpdaterPath) -or [string]::IsNullOrWhiteSpace($OutputPath)) { throw 'UpdaterPath and OutputPath are required unless -RestoreOnly is given.' }
+# The wrapper runs in tools\, so a relative path is made full here, against the caller's current folder.
+$UpdaterPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UpdaterPath)
+$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+if ($Suite.Length -gt 0) { $Suite = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Suite) }
 
 $current = Get-Dlss5ConsoleDelegation
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $recordPath) | Out-Null

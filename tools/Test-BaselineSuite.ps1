@@ -1,7 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Exercises Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1, Compare-BaselineFailures.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and the case selection of the suite's Test-DLSS5Adder.ps1 against fixtures and stubbed runners, so it needs no console window and no real suite run.
+# Exercises Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1, Compare-BaselineFailures.ps1, the exit code of Invoke-SuiteToFile.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and, from its source, its path resolution, and the case selection of the suite's Test-DLSS5Adder.ps1 against fixtures and stubbed runners, so it needs no console window and no real suite run.
 $script = Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1'
 $candidateScript = Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1'
 $compareScript = Join-Path $PSScriptRoot 'Compare-BaselineFailures.ps1'
@@ -663,6 +663,31 @@ try {
         [IO.File]::WriteAllText((Join-Path $root 'Invoke-SuiteToFile.ps1'), "'wrapper'`n")
         [void](Invoke-Baseline -Ms 300)
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "added: $(Get-Calls)"
+    }
+    Invoke-Case 'the suite wrapper fails when it cannot open its output file and otherwise exits with the suite''s code' {
+        # The off-screen runner reports only the wrapper's exit code, so a suite that never ran must not exit 0.
+        $stub = Join-Path $root 'Stub-Suite.ps1'
+        [IO.File]::WriteAllText($stub, "param([string]`$UpdaterPath)`r`n""stub ran with `$UpdaterPath""`r`nexit 3`r`n")
+        $wrapper = Join-Path $PSScriptRoot 'Invoke-SuiteToFile.ps1'
+        $missing = Join-Path $root 'missing/output.txt'
+        $null = & pwsh -NoProfile -NonInteractive -File $wrapper -UpdaterPath 'candidate.cmd' -OutputPath $missing -Suite $stub 2>&1
+        Assert-That ($LASTEXITCODE -ne 0) "the wrapper exited $LASTEXITCODE although it could not open $missing"
+        Assert-That (-not [IO.File]::Exists($missing)) 'the wrapper wrote an output file into a folder that does not exist'
+        $output = Join-Path $root 'output.txt'
+        $null = & pwsh -NoProfile -NonInteractive -File $wrapper -UpdaterPath 'candidate.cmd' -OutputPath $output -Suite $stub 2>&1
+        Assert-That ($LASTEXITCODE -eq 3) "the wrapper exited $LASTEXITCODE, not the suite's 3"
+        Assert-That ([IO.File]::ReadAllText($output).Contains('stub ran with candidate.cmd')) 'the wrapper did not write the suite''s output to its output file'
+        # The runner itself needs a hidden desktop, so its source shows that it resolves relative paths before it builds the wrapper's command line.
+        $runner = @([IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'Invoke-SuiteOffscreen.ps1')) | ForEach-Object { $_.Trim() })
+        $commandLineAt = [Array]::FindIndex($runner, [Predicate[string]] { param($line) $line.StartsWith('$commandLine = ', [StringComparison]::Ordinal) })
+        foreach ($expected in @(
+            '$UpdaterPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UpdaterPath)',
+            '$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)',
+            'if ($Suite.Length -gt 0) { $Suite = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Suite) }'
+        )) {
+            $at = [Array]::IndexOf($runner, $expected)
+            Assert-That ($at -ge 0 -and $commandLineAt -gt $at) "the runner does not resolve a path before it builds the command line: $expected"
+        }
     }
     Invoke-Case 'a summary that is not the last line still counts as finished' {
         $result = Invoke-Baseline -Ms 100 -Mode 'late'
