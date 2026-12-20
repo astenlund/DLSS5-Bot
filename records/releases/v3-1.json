@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "tag": "v3-1",
+  "engine_version": 3,
+  "mission_version": 1,
+  "pluri_bot_tag": "v3",
+  "package_sha256": "f2cca9f62c9dc675b8d389448a477a8f0e94bb4c840ac9c3a9ea8a64f2075af7",
+  "engine_sha256": "93f585a4ef73b5719ec4df0feefc4f3aaad3d099f1109326e0ecb65859e3275b",
+  "mission_sha256": "01398679a45b218c4e07aea15a3f70a68e4d8eae4bbb2cc7cb245c03f8bf937d",
+  "baseline": {
+    "source": "release",
+    "tag": "v1-1",
+    "sha256": "b2db192bb757b75e83f89b241954a0c97d0f6ff315b8ad99a0bff01835b57b15"
+  },
+  "interop_predecessor": {
+    "tag": "v1-1",
+    "sha256": "b2db192bb757b75e83f89b241954a0c97d0f6ff315b8ad99a0bff01835b57b15"
+  },
+  "failed_predecessors": [],
+  "last_published": {
+    "tag": "v1-1",
+    "sha256": "b2db192bb757b75e83f89b241954a0c97d0f6ff315b8ad99a0bff01835b57b15"
+  },
+  "canonical_before": {
+    "tag": "v1-1",
+    "sha256": "b2db192bb757b75e83f89b241954a0c97d0f6ff315b8ad99a0bff01835b57b15"
+  },
+  "changed_cases": [
+    "package what's-changed box shows its record and the release notes of each half that changed",
+    "package box offers the release's mission after an engine-only update, and Take keeps the edit as the .bkp",
+    "updater gate backs up only an untracked updater",
+    "releases staging orders the latest release by the pair"
+  ],
+  "suite_selection": [
+    {
+      "case": "package tracked copy with a trusted engine passes the session preflight when armed",
+      "reason": "Engine v3 matches Git paths in any letter case in the session preflight's filter for the tracked updater and in the updater gate's Git queries, which this armed tracked copy passes through."
+    },
+    {
+      "case": "package real Git gate refuses an update that needs a tracked .bkp and notices the .bkp becoming tracked",
+      "reason": "Engine v3 changes the updater Git gate and leaves a tracked .bkp beside an untracked copy alone."
+    },
+    {
+      "case": "package Take refuses when Git tracks the .bkp of an untracked copy",
+      "reason": "Engine v3 makes Take refuse a tracked .bkp from the gate's result instead of a second Git query."
+    },
+    {
+      "case": "merge refuses before the agent without the offered mission or when Git tracks the .bkp, and at the write when the package changed",
+      "reason": "Engine v3 makes Merge refuse a tracked .bkp from the gate's result instead of a second Git query."
+    },
+    {
+      "file": "Test-DLSS5Package.ps1",
+      "reason": "Engine v3 changes the copy update plan, whole-release takes of a copy that carries the release's mission, the what's-changed box and its notes, and Take."
+    },
+    {
+      "file": "Test-DLSS5Releases.ps1",
+      "reason": "Engine v3 changes the staging decision and the remote staging for a copy without a verified release."
+    },
+    {
+      "file": "Test-DLSS5Merge.ps1",
+      "reason": "Engine v3 changes the merge inputs and the merged write."
+    },
+    {
+      "file": "Test-DLSS5LocalEngine.ps1",
+      "reason": "Engine v3 changes startup reconciliation, canonical recovery and the removal of an executing payload, which the local engine cases drive."
+    }
+  ],
+  "prompt_changes": [],
+  "commit": null,
+  "outcomes": {
+    "verify": "pass"
+  }
+}
