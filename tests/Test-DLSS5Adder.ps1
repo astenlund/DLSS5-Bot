@@ -889,6 +889,14 @@ try {
         $gate = Get-GateFor $untracked.Updater
         Assert-Dlss5True (-not $gate.Tracked -and $gate.Backup) 'Untracked updater did not request a backup.'
 
+        # A .bkp that Git tracks beside an untracked updater: the update leaves the .bkp alone, and the gate reports it as tracked, so Take
+        # and Merge refuse to keep an edit there.
+        [IO.File]::Copy($UpdaterPath, ($untracked.Updater + '.bkp'))
+        [void](Invoke-Dlss5Git -Repository $untracked.Root add -- 'Game/DLSS5-Bot.cmd.bkp')
+        [void](Invoke-Dlss5Git -Repository $untracked.Root commit -m 'test: track the backup')
+        $gate = Get-GateFor $untracked.Updater
+        Assert-Dlss5True (-not $gate.Tracked -and -not $gate.Backup -and $gate.BackupTracked) "Untracked updater beside a tracked .bkp did not report Backup false and BackupTracked true: Backup $($gate.Backup), BackupTracked $($gate.BackupTracked)."
+
         $noGit = Join-Path ([IO.Path]::GetTempPath()) ('dlss5-gate-no-git-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $noGit | Out-Null
         try {

@@ -445,6 +445,7 @@ Invoke-Dlss5Case 'releases staging orders the latest release by the pair' {
         , @('a recorded release with other bytes', (& $release 1 1 ('f' * 64)), (& $state $recorded), (& $current 'none'), 'integrity-collision', $false)
         , @('a release whose engine version this machine records with another engine', (& $release 1 2 ('b' * 64)), (& $state $otherEngine), (& $current '1-1'), 'integrity-collision', $false)
         , @('a release beside a blocked stage', (& $release 1 2 ('b' * 64)), (& $state $recorded $null ([pscustomobject]@{ Kind = 'blocked'; Reason = 'The stage has a staged file but no metadata.'; Identity = $null })), (& $current '1-1'), 'stage-blocked', $false)
+        , @('a release beside an unverified slot at its pair, for a copy without a verified release', (& $release 1 1), (& $state $fresh (& $release 1 1 ('f' * 64))), (& $current 'none'), 'no-update', $true)
         , @('a release behind a trusted stage', (& $release 1 2 ('b' * 64)), (& $state $recorded $null ([pscustomobject]@{ Kind = 'trusted'; Reason = $null; Identity = (& $release 1 3 ('d' * 64)) })), (& $current '1-1'), 'no-update', $false)
     )
     foreach ($row in $rows) {

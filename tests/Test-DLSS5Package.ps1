@@ -874,7 +874,7 @@ Invoke-Dlss5Case 'package update plan keeps edits recoverable' {
 
 Invoke-Dlss5Case 'package what''s-changed box shows its record and the release notes of each half that changed' {
     $saved = $script:PluriBotConsole
-    $savedNotes = $script:PluriBotReleaseNotes
+    $savedNotes = $script:PluriBotReleaseNotesByVersion
     $game = Join-Path $script:ScratchRoot 'package-box-notes'
     New-Item -ItemType Directory -Force $game | Out-Null
     $path = Join-Path $game 'DLSS5-Bot.cmd'
@@ -887,7 +887,9 @@ Invoke-Dlss5Case 'package what''s-changed box shows its record and the release n
     $project['mission_version'] = [int]$script:CandidateIdentity.MissionVersion + 1
     $raisedMission = [ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) }
     try {
-        $script:PluriBotReleaseNotes = [string[]]@('An engine note for the box.')
+        # The notes table is keyed by engine version, and an integer in square brackets would select an entry by position, so the case
+        # replaces the whole table with one entry under the key of the engine version under test.
+        $script:PluriBotReleaseNotesByVersion = [ordered]@{ ([int]$script:PluriBotEngineVersion) = [string[]]@('An engine note for the box.') }
         # The update was a whole-file Take over a local engine, as its record of the engine backup says, so it replaced no mission edit, and
         # the previous published mission differs. FromPair primes only the engine half: the copy before the update ran a local engine on an
         # unedited mission.
@@ -927,7 +929,7 @@ Invoke-Dlss5Case 'package what''s-changed box shows its record and the release n
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-Dlss5True ($text.Contains('The mission did not change.') -and -not $text.Contains('Release notes for')) "Notes of an unchanged half were shown: $text"
     }
-    finally { $script:PluriBotConsole = $saved; $script:PluriBotReleaseNotes = $savedNotes }
+    finally { $script:PluriBotConsole = $saved; $script:PluriBotReleaseNotesByVersion = $savedNotes }
 }
 
 Invoke-Dlss5Case 'package the displayed pair primes a marked engine and an edited mission, and shows ? for a mission without a version' {
@@ -1564,9 +1566,9 @@ Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only
     $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
     $project['release_notes'] = @('A kept mission note the box must not show.')
     $editWithNotes = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65); 'PROJECT.json' = $script:PackageUtf8.GetBytes(($project | ConvertTo-Json -Compress -Depth 32) + $script:PackageNewline) }
-    $saved = @{ Console = $script:PluriBotConsole; Notes = $script:PluriBotReleaseNotes }
+    $saved = @{ Console = $script:PluriBotConsole; Notes = $script:PluriBotReleaseNotesByVersion }
     try {
-        $script:PluriBotReleaseNotes = [string[]]@('An engine note for the box.')
+        $script:PluriBotReleaseNotesByVersion = [ordered]@{ ([int]$script:PluriBotEngineVersion) = [string[]]@('An engine note for the box.') }
         $script:PluriBotConsole = New-Dlss5SubstitutedConsole @()
         Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $editWithNotes -State (New-Dlss5StateLines -MissionEdited $true -ReplacedMissionHash ('e' * 64) -Update $quiet))) -Path $path
         $text = $script:PluriBotConsole.Output -join "`n"
@@ -1575,7 +1577,7 @@ Invoke-Dlss5Case 'package box offers the release''s mission after an engine-only
         Assert-Dlss5True ($text.Contains('  Release notes for engine version ' + $script:PluriBotEngineVersion + ':') -and $text.Contains('    - An engine note for the box.')) "The box did not show the changed engine's notes: $text"
         Assert-Dlss5True (-not $text.Contains('Release notes for the dlss5 mission') -and -not $text.Contains('A kept mission note the box must not show.')) "The box showed the notes of the kept mission: $text"
     }
-    finally { $script:PluriBotConsole = $saved.Console; $script:PluriBotReleaseNotes = $saved.Notes }
+    finally { $script:PluriBotConsole = $saved.Console; $script:PluriBotReleaseNotesByVersion = $saved.Notes }
     $bytes = New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files $edit -State (New-Dlss5StateLines -MissionEdited $true -Update $offered)
     $result = Invoke-Dlss5PackageInteraction -Name 'package-take-mission' -Bytes $bytes -Action {
         param($PackagePath, $Game)
