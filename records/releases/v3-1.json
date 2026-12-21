@@ -66,10 +66,15 @@
     }
   ],
   "prompt_changes": [],
-  "commit": null,
+  "commit": "8863cb6eb6368f328bcd8f70569a341de5886282",
   "outcomes": {
     "verify": "pass",
     "review": "pass",
-    "post_review_checks": "pass"
+    "post_review_checks": "pass",
+    "workflow": "pass",
+    "publication": "pass",
+    "readback": "pass",
+    "install": "pass",
+    "live_check": "pass"
   }
 }
