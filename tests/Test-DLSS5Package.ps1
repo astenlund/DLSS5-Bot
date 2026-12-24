@@ -111,6 +111,10 @@ Invoke-PluriBotCase 'package pin update refuses a release whose tag names anothe
     $text = ConvertTo-PluriBotUnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag $tag -FromDirectory $download -Commit ('0' * 40) -Root $root 2>&1 | Out-String)
     Assert-PluriBotTrue ($LASTEXITCODE -ne 0 -and $text.Contains("Release $tag carries engine version $($script:CandidateVersion), not the version its tag names.")) "The pin update did not refuse the tag for its version: $text"
     Assert-PluriBotEqual ((& $hashes $root) -join ',') ($scratchBefore -join ',') 'The refused pin update changed the vendored engine or its pin.'
+    # The tool pins the engine only from Pluri-Bot. The tag matches the engine here, so only the missing parameter refuses the other repository.
+    $foreign = ConvertTo-PluriBotUnwrappedText (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Update-EnginePin.ps1') -Tag "v$($script:CandidateVersion)" -Repository 'other/Pluri-Bot' -FromDirectory $download -Commit ('0' * 40) -Root $root 2>&1 | Out-String)
+    Assert-PluriBotTrue ($LASTEXITCODE -ne 0 -and $foreign.Contains("A parameter cannot be found that matches parameter name 'Repository'.")) "The pin update did not refuse another repository: $foreign"
+    Assert-PluriBotEqual ((& $hashes $root) -join ',') ($scratchBefore -join ',') 'The pin update for another repository changed the vendored engine or its pin.'
     Assert-PluriBotEqual ((& $hashes $repository) -join ',') ($checkoutBefore -join ',') 'The pin update touched the working checkout instead of the root it was given.'
 }
 

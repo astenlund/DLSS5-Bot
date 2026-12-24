@@ -1,6 +1,5 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
-    [string]$Repository = 'astenlund/Pluri-Bot',
     # A folder already holding the release's engine.cmd and engine.cmd.sha256, as a download writes them, with -Commit naming the tag's commit:
     # checks and pins those files without calling the network.
     [string]$FromDirectory = '',
@@ -10,6 +9,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$repository = 'astenlund/Pluri-Bot'
 
 # Pins the engine of a published Pluri-Bot release: downloads its engine file and the SHA-256 the release publishes for it, requires them
 # to match, the file to be an engine form and a package the engine assembles from it to carry the file's SHA-256 as its engine hash, reads
@@ -26,9 +26,9 @@ try {
         foreach ($name in @('engine.cmd', 'engine.cmd.sha256')) { Copy-Item -LiteralPath (Join-Path $FromDirectory $name) -Destination (Join-Path $work $name) }
     }
     else {
-        & gh release download $Tag --repo $Repository --pattern 'engine.cmd' --pattern 'engine.cmd.sha256' --dir $work
-        if ($LASTEXITCODE -ne 0) { throw "Downloading release $Tag of $Repository failed." }
-        $Commit = (& gh api ('repos/' + $Repository + '/commits/' + $Tag) --jq '.sha' | Out-String).Trim()
+        & gh release download $Tag --repo $repository --pattern 'engine.cmd' --pattern 'engine.cmd.sha256' --dir $work
+        if ($LASTEXITCODE -ne 0) { throw "Downloading release $Tag of $repository failed." }
+        $Commit = (& gh api "repos/$repository/commits/$Tag" --jq '.sha' | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $Commit -cnotmatch '^[0-9a-f]{40}$') { throw "The commit of tag $Tag could not be read." }
     }
     $engine = Join-Path $work 'engine.cmd'
@@ -49,6 +49,6 @@ try {
     $pin = '{' + $newline + '  "engine_version": ' + $identity.Version + ',' + $newline + '  "pluri_bot_tag": "' + $Tag + '",' + $newline + '  "pluri_bot_commit": "' + $Commit + '",' + $newline + '  "engine_sha256": "' + $actual + '"' + $newline + '}' + $newline
     [IO.File]::WriteAllBytes((Join-Path $root 'engine\engine.cmd'), [IO.File]::ReadAllBytes($engine))
     [IO.File]::WriteAllBytes((Join-Path $root 'engine\pin.json'), [Text.UTF8Encoding]::new($false).GetBytes($pin))
-    "pinned engine version $($identity.Version) from $Repository $Tag ($Commit), sha256 $actual"
+    "pinned engine version $($identity.Version) from $repository $Tag ($Commit), sha256 $actual"
 }
 finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
