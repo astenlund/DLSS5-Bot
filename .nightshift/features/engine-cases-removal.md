@@ -4,7 +4,7 @@ Remove from this repository's suite the engine cases that Pluri-Bot now runs for
 
 ## Context
 
-Pluri-Bot copied 399 of the 437 cases that this suite declares at commit `7c9999538cb69918ce3eb7e92ea824108b3d4959` into its own release suite. An engine case is a case that still holds with a small fixture mission in place of the DLSS mission. Until this feature ships, both repositories maintain those cases, so the copies can drift apart, and a release here keeps rerunning them. Pluri-Bot's feature [Engine cases in Pluri-Bot](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/engine-cases-in-pluri-bot.md) stays open until this part is done.
+Pluri-Bot copied 399 of the 437 cases that this suite declares at commit `7c9999538cb69918ce3eb7e92ea824108b3d4959` into its own release suite. An engine case is a case that still holds with a small fixture mission in place of the DLSS mission. Until this feature shipped, both repositories maintained those cases, so the copies could drift apart, and a release here kept rerunning them. Pluri-Bot's feature [Engine cases in Pluri-Bot](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/engine-cases-in-pluri-bot.md) stays open until this part is done.
 
 Pluri-Bot's note `2026-12-22-engine-cases-moved-to-pluri-bot.md` reported the move. The user decided at the inbox triage of 2026-12-24 to track it as a feature.
 
@@ -30,13 +30,31 @@ These points were checked on 2026-12-24 against Pluri-Bot at commit `cb78df3aafb
 - Ten test files lose all their cases: `Test-DLSS5Fingerprint.ps1`, `Test-DLSS5Guard.ps1`, `Test-DLSS5HostModel.ps1`, `Test-DLSS5LineEndings.ps1`, `Test-DLSS5LocalEngine.ps1`, `Test-DLSS5Merge.ps1`, `Test-DLSS5Releases.ps1`, `Test-DLSS5Remove.ps1`, `Test-DLSS5Stores.ps1` and `Test-DLSS5Tests.ps1`. `tools/Suite-Results.ps1` reruns every case when code that the cases share changes, so the first baseline run and the first candidate run after this work are full runs of the smaller suite.
 - `New-Dlss5ProjectVariantBytes` is defined twice with different parameters, in `Test-DLSS5Package.ps1` and in `Test-DLSS5Configure.ps1`, and the file that loads last wins. The harness names the version from `Test-DLSS5Configure.ps1` `New-PluriBotProjectJsonBytes`.
 
-## Open questions
+## Settled questions
 
-- Which full launches of the real package stay?
-- Where is the harness pin recorded, and which tool updates and checks it?
-- Does an engine pin update also have to show that Pluri-Bot's suite, with the moved cases, passed for that engine?
+The user settled these questions on 2026-12-24.
 
-`AGENTS.md` describes the suite, its files and the release procedure that uses them, so this work updates it too.
+- The seven cases that moved in part and that already launched the real package still launch it. No other launch was added, and the interop suite kept its cases.
+- `tests/harness-pin.json` records the Pluri-Bot commit and the SHA-256 of the vendored harness. `tools/Update-HarnessPin.ps1` updates the file and its pin together, and it accepts only a commit that Pluri-Bot's `main` holds. A suite case fails when the vendored harness differs from the pin.
+- An engine pin update does not have to show that Pluri-Bot's suite passed. This repository relies on Pluri-Bot's release procedure, which requires that suite to pass, and `AGENTS.md` says so.
+- `tests/fixtures/` keeps the legacy v67 package, because the release record of v1-1 names its path. The v22 and v49 packages are gone.
+
+## New names of the trimmed cases
+
+Each case that moved in part got a new name here, because its old name described the engine half that Pluri-Bot took.
+
+| Old name | New name |
+| --- | --- |
+| isolated full startup writes external notes | isolated session prompt tells the agent to read the shared AppData context |
+| isolated prompt carries gpu probe facts and recovery rules | isolated prompt carries gpu probe recovery rules |
+| isolated non-git launch snapshots, reports, and removes its session snapshot | isolated non-git launch carries the session snapshot rules |
+| isolated prompt names every instruction file it writes | isolated prompt points at every instruction file, and the files carry their rules |
+| isolated missing git under git metadata starts a diagnosis-only session | isolated missing git under git metadata carries the diagnosis-only rules |
+| isolated git inspection failure starts a diagnosis-only session | isolated git inspection failure carries the diagnosis-only rules |
+| dump-payload flag writes payload and mission files | dump-payload flag writes the mission's instruction files |
+| isolated clean Git game folder runs a session after a local adoption and after a Take that kept the engine backup | isolated Git session after a local adoption carries the engine trust rules |
+| mission stores declarations parse, refuse every illegal form, default literally and survive the project writer | mission stores the DLSS mission declares its three stores and its display check |
+| mission stores placeholders follow the declared slots, and the generated rules are placed once in the template text | mission stores the DLSS template names every declared store and places the generated rules once |
 
 ## Cases that moved in part
 
