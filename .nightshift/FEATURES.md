@@ -96,6 +96,12 @@ Run the full post-review pass as a CI job on the reviewed commit, so the publica
 
 **Requires:** none.
 
+### [Remove the engine cases that Pluri-Bot runs](features/engine-cases-removal.md)
+
+Remove the engine cases that Pluri-Bot now runs for each engine release from this repository's suite, vendor the shared test harness from a pinned Pluri-Bot commit, and adapt the release tools that read the suite. Tracked by the inbox triage of 2026-12-24, from Pluri-Bot's note `2026-12-22-engine-cases-moved-to-pluri-bot.md`.
+
+**Requires:** none.
+
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
 Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
@@ -118,7 +124,7 @@ These entries concern the engine as well as this mission, so they are tracked in
 - [Composable AI bootstrap builder](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/composable-bootstrap-builder.md), whose Repository home slice moved this mission here.
 - [Non-interactive mode](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/non-interactive-mode.md), whose DLSS sessions record visual verification as pending.
 - [Mod configuration sibling](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/mod-configuration-sibling.md), a sibling mission that reads this mission's notes.
-- [Engine cases in Pluri-Bot](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/engine-cases-in-pluri-bot.md), which moves this repository's engine test cases into Pluri-Bot.
+- [Engine cases in Pluri-Bot](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/engine-cases-in-pluri-bot.md), which moves this repository's engine test cases into Pluri-Bot. This repository's part is tracked above as [Remove the engine cases that Pluri-Bot runs](features/engine-cases-removal.md).
 
 ## History
 
