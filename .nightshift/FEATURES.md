@@ -96,6 +96,12 @@ Run the full post-review pass as a CI job on the reviewed commit, so the publica
 
 **Requires:** none.
 
+### [Full candidate suite in every release](features/full-candidate-run.md)
+
+Weigh replacing the targeted candidate suite of the full checks with a run of every case, because the suite became much shorter when the engine cases moved to Pluri-Bot. The feature first has to settle whether the baseline suite, which shares the rules for carrying results, should also run every case.
+
+**Requires:** none.
+
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
 Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
