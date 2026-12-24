@@ -1,12 +1,14 @@
-# Dot-sourced by Invoke-BaselineSuite.ps1 and Invoke-CandidateSuite.ps1: the suite inputs, the results record, the carry rules and the off-screen
-# run they share. The caller sets $TestsPath, $RunnerPath and $ConsoleRecordPath as absolute paths before calling anything here.
+# Dot-sourced by Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1 and Invoke-Suite.ps1: the suite inputs, the results record, the
+# carry rules, the suite's verdict and the off-screen run they share. The caller sets $TestsPath, $RunnerPath and $ConsoleRecordPath as
+# absolute paths before calling a function that reads them.
 #
 # The results record is UTF-8 JSON without a byte-order mark:
 #   schema   1
 #   inputs   what the results depend on:
 #            baseline  the SHA-256 of the package under test (for a candidate record, the candidate package)
 #            shared    the SHA-256 of the text that every case may depend on: the text of each loaded test file without its cases, the
-#                      helper scripts and the historical fixture packages that the test text names, and the two suite runner scripts
+#                      helper scripts, the test harness among them, the historical fixture packages that the test text names, and
+#                      the two suite runner scripts
 #            files     an object that maps the name of each loaded test file to the file's SHA-256
 #   digest   the SHA-256 of the lines "<name><TAB><file><TAB><outcome>" for each case, then "guard<TAB><text>" for each guard failure, in
 #            order and joined with LF, so that a record that lost, reordered or changed a result while its inputs stayed is refused
@@ -24,6 +26,10 @@ $script:ResultsSchema = 1
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
 # The file name that the mission declares, which a package must run under for the cases' expected messages; Release-Common.ps1 holds the same name.
 $script:SuitePackageName = 'DLSS5-Bot.cmd'
+# The command that declares a case, and the summary that ends a run, both as Pluri-Bot's test harness has them. A run whose filter selected the
+# cases passes with the partial summary, so its result cannot be taken for the whole suite's.
+$script:CaseCommand = 'Invoke-PluriBotCase'
+$script:SummaryPattern = '^(?:(?<whole>ALL TESTS PASSED) \((?<passed>\d+)\)|(?<partial>PARTIAL RUN PASSED) \((?<passed>\d+)\): .+|(?<failed>\d+) FAILED, (?<passed>\d+) PASSED)$'
 $script:FixturePattern = '(?<quote>[''"])(?<path>fixtures[\\/][^''"]+)\k<quote>'
 
 function Get-Sha256 {
@@ -49,10 +55,10 @@ function Read-TestFile {
     $tokens = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "$Path does not parse: $($errors[0].Message)" }
-    $cases = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'Invoke-Dlss5Case' }, $true))
+    $cases = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq $script:CaseCommand }, $true))
     $outermost = @($cases | Where-Object {
             for ($parent = $_.Parent; $null -ne $parent; $parent = $parent.Parent) {
-                if ($parent -is [Management.Automation.Language.CommandAst] -and $parent.GetCommandName() -ceq 'Invoke-Dlss5Case') { return $false }
+                if ($parent -is [Management.Automation.Language.CommandAst] -and $parent.GetCommandName() -ceq $script:CaseCommand) { return $false }
             }
             return $true
         } | Sort-Object { $_.Extent.StartOffset } -Descending)
@@ -73,11 +79,12 @@ function Get-SharedText {
     return (($lines + $strings) -join "`n")
 }
 
+# The main test file and the test files it loads. The harness that it loads too declares no cases and counts as a helper script.
 function Get-LoadedTestNames {
     $mainName = 'Test-DLSS5Adder.ps1'
     $names = [Collections.Generic.List[string]]::new()
     $names.Add($mainName)
-    foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $TestsPath $mainName)), "(?m)^\s*\. \(Join-Path \`$PSScriptRoot '([^']+)'\)")) { $names.Add($match.Groups[1].Value) }
+    foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $TestsPath $mainName)), "(?m)^\s*\. \(Join-Path \`$PSScriptRoot '(Test-[^']+)'\)")) { $names.Add($match.Groups[1].Value) }
     return $names.ToArray()
 }
 
@@ -244,11 +251,14 @@ function Get-CarryPlan {
 }
 
 function ConvertFrom-SuiteOutput {
-    param([string[]]$Lines, [string]$RanAt, [string]$RanOn, [string]$Source)
+    param([string[]]$Lines, [string]$RanAt, [string]$RanOn, [string]$Source, [switch]$Filtered)
 
     # Exactly one summary anywhere, because lines from the output and error streams can arrive in either order and leave it short of the end.
-    $summaries = @($Lines | Where-Object { $_ -match '^(ALL TESTS PASSED \(\d+\)|\d+ FAILED, \d+ PASSED)$' })
+    $summaries = @($Lines | Where-Object { $_ -cmatch $script:SummaryPattern })
     if ($summaries.Count -ne 1) { throw "The suite run did not finish; its output is at $Source." }
+    $counts = [regex]::Match($summaries[0], $script:SummaryPattern)
+    # A pass for the other kind of run means that the suite did not see the filters this run was given, or saw filters it was not given.
+    if ($counts.Groups[$(if ($Filtered) { 'whole' } else { 'partial' })].Success) { throw "The summary '$($summaries[0])' is not the summary of a $(if ($Filtered) { 'filtered' } else { 'whole' }) run; its output is at $Source." }
 
     $cases = [Collections.Generic.List[hashtable]]::new()
     foreach ($line in $Lines) {
@@ -268,7 +278,6 @@ function ConvertFrom-SuiteOutput {
     # A summary that disagrees with the lines around it means lines were lost, so the run is not a record of anything.
     $passing = @($cases | Where-Object { $_.outcome -ceq 'PASS' }).Count
     $failing = $cases.Count - $passing + $guards.Count
-    $counts = [regex]::Match($summaries[0], '^(?:ALL TESTS PASSED \((?<passed>\d+)\)|(?<failed>\d+) FAILED, (?<passed>\d+) PASSED)$')
     $summaryFailed = if ($counts.Groups['failed'].Success) { [int]$counts.Groups['failed'].Value } else { 0 }
     if ([int]$counts.Groups['passed'].Value -ne $passing -or $summaryFailed -ne $failing) { throw "The summary '$($summaries[0])' does not match the $passing passing and $failing failing results in $Source." }
     return @{ cases = $cases; guards = $guards; summary = $summaries[0] }
@@ -290,20 +299,20 @@ function Invoke-SuiteRun {
         $runPath = Join-Path $staging $script:SuitePackageName
         [IO.File]::Copy($PackagePath, $runPath)
     }
-    $env:DLSS5_TEST_CASE_FILTER = $CaseFilter
-    $env:DLSS5_TEST_FILE_FILTER = $FileFilter
+    $env:PLURI_BOT_TEST_CASE_FILTER = $CaseFilter
+    $env:PLURI_BOT_TEST_FILE_FILTER = $FileFilter
     # The call shape of Invoke-Suite.ps1, with both paths absolute.
     try { & pwsh -NoProfile -File $RunnerPath -UpdaterPath $runPath -OutputPath $partial | Out-Null }
     finally {
-        $env:DLSS5_TEST_CASE_FILTER = ''
-        $env:DLSS5_TEST_FILE_FILTER = ''
+        $env:PLURI_BOT_TEST_CASE_FILTER = ''
+        $env:PLURI_BOT_TEST_FILE_FILTER = ''
         if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }
     }
     # A suite exit code cannot show this, because failures exit nonzero whether or not the host was restored.
     if ([IO.File]::Exists($ConsoleRecordPath)) { throw "The runner did not restore the console host; run Invoke-SuiteOffscreen.ps1 -RestoreOnly. The run's output is at $partial." }
     if (-not [IO.File]::Exists($partial)) { throw "The suite run wrote no output (runner exit $LASTEXITCODE)." }
 
-    $parsed = ConvertFrom-SuiteOutput -Lines @([IO.File]::ReadAllLines($partial)) -RanAt $RanAt -RanOn (Get-FileSha256 $PackagePath) -Source $partial
+    $parsed = ConvertFrom-SuiteOutput -Lines @([IO.File]::ReadAllLines($partial)) -RanAt $RanAt -RanOn (Get-FileSha256 $PackagePath) -Source $partial -Filtered:($CaseFilter.Length -gt 0 -or $FileFilter.Length -gt 0)
     [IO.File]::Delete($partial)
     return $parsed
 }

@@ -1,7 +1,8 @@
-# Loaded by the release suite after the release cases: the release record, the publication checks the release and publish workflows run,
-# the draft step, the publish step and the readback as the tools run them, and the install of a published release as this machine's
-# canonical copy, and the prompt parity tools that verification runs. No case reads GitHub, because the publication checks run on fixtures of the release listings and the tool cases run
-# against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the readback's anonymous read sent to a local endpoint.
+# Loaded by the release suite: the release record, the publication checks the release and publish workflows run, the draft step, the publish
+# step and the readback as the tools run them, the install of a published release as this machine's canonical copy, the prompt parity tools
+# that verification runs, and the update of the harness pin. No case reads GitHub, because the publication checks run on fixtures of the
+# release listings and the tool cases run against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the readback's anonymous
+# read sent to a local endpoint.
 . (Join-Path $PSScriptRoot '..\tools\Release-Common.ps1')
 
 function New-Dlss5PublicationCandidate {
@@ -81,10 +82,10 @@ function Invoke-Dlss5ReleaseTool {
     $log = $plan + '.log'
     [IO.File]::WriteAllText($plan, (ConvertTo-Json -InputObject ([ordered]@{ log = $log; rules = @($Rules) }) -Depth 6), [Text.UTF8Encoding]::new($false))
     $environment = @{ PATH = ($Fixture.Stub + ';' + $env:PATH); DLSS5_TEST_GH_PLAN = $plan }
-    $process = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', (Join-Path $Fixture.Root ('tools\' + $Tool))) + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Root -Environment $environment
+    $process = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', (Join-Path $Fixture.Root ('tools\' + $Tool))) + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Root -Environment $environment
     $calls = if (Test-Path -LiteralPath $log) { @([IO.File]::ReadAllLines($log) | ForEach-Object { @($_ | ConvertFrom-Json) -join ' ' }) } else { @() }
 
-    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = (ConvertTo-Dlss5UnwrappedText ($process.StandardError + $process.StandardOutput)); Calls = $calls }
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = (ConvertTo-PluriBotUnwrappedText ($process.StandardError + $process.StandardOutput)); Calls = $calls }
 }
 
 function Start-Dlss5LatestEndpoint {
@@ -167,7 +168,7 @@ function New-Dlss5ReleaseListingAnswer {
     return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
 }
 
-Invoke-Dlss5Case 'publication checks accept later pairs and refuse each broken rule with its own reason' {
+Invoke-PluriBotCase 'publication checks accept later pairs and refuse each broken rule with its own reason' {
     $engines = @([pscustomobject]@{ tag = 'legacy-v67'; draft = $false; engine_sha256 = $null }, [pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64) })
     $published = { param([string[]]$Tags) ,@($Tags | ForEach-Object { [pscustomobject]@{ tag = $_; draft = $false } }) }
     $recordOf = { param($Candidate, [hashtable]$Outcomes = @{ readback = 'fail' }) ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $Candidate -Fields @{ outcomes = $Outcomes }) -Tag ('v' + $Candidate.Version + '-' + $Candidate.MissionVersion) }
@@ -217,9 +218,9 @@ Invoke-Dlss5Case 'publication checks accept later pairs and refuse each broken r
         $records = if ($row.ContainsKey('Records')) { $row.Records } else { @{} }
         $fields = if ($row.ContainsKey('Fields')) { $row.Fields } else { @{} }
         $refusals = @(Get-Dlss5PublicationOutcome -Candidate $row.Candidate -Releases $row.Releases -Records $records -EngineReleases $row.Engines -Fields $fields)
-        if ($row.Refusal.Length -eq 0) { Assert-Dlss5Equal ($refusals -join ' | ') '' "The checks refused $name."; continue }
-        Assert-Dlss5True ($refusals.Count -eq 1 -and $refusals[0].Contains($row.Refusal)) "The checks did not refuse $name with its reason alone: $($refusals -join ' | ')"
-        Assert-Dlss5True $seen.Add($refusals[0]) "The refusal for $name repeats another refusal: $($refusals[0])"
+        if ($row.Refusal.Length -eq 0) { Assert-PluriBotEqual ($refusals -join ' | ') '' "The checks refused $name."; continue }
+        Assert-PluriBotTrue ($refusals.Count -eq 1 -and $refusals[0].Contains($row.Refusal)) "The checks did not refuse $name with its reason alone: $($refusals -join ' | ')"
+        Assert-PluriBotTrue $seen.Add($refusals[0]) "The refusal for $name repeats another refusal: $($refusals[0])"
     }
     # A candidate that is not the reviewed one, or whose tag names another pair, is refused whatever the listing holds.
     $record = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $two -Fields $fromOne) -Tag 'v1-2'
@@ -235,22 +236,22 @@ Invoke-Dlss5Case 'publication checks accept later pairs and refuse each broken r
     foreach ($name in $mismatches.Keys) {
         $row = $mismatches[$name]
         $other = @(Get-Dlss5PublicationRefusals -Tag 'v1-2' -Candidate $row.Candidate -Record $row.Record -Pin $pin -Releases $listing -Records $onePassed -EngineReleases $engines)
-        Assert-Dlss5True ($other.Count -eq 1 -and $other[0].Contains('is not the reviewed candidate the release record names')) "A candidate whose $name hash differs from the record was not refused for it alone: $($other -join ' | ')"
-        Assert-Dlss5True $other[0].Contains("its $name SHA-256 is $($row.Candidate256), but the record's $($name)_sha256 is $($row.Record256)") "The refusal did not name the differing $name hash with both values: $($other[0])"
+        Assert-PluriBotTrue ($other.Count -eq 1 -and $other[0].Contains('is not the reviewed candidate the release record names')) "A candidate whose $name hash differs from the record was not refused for it alone: $($other -join ' | ')"
+        Assert-PluriBotTrue $other[0].Contains("its $name SHA-256 is $($row.Candidate256), but the record's $($name)_sha256 is $($row.Record256)") "The refusal did not name the differing $name hash with both values: $($other[0])"
         foreach ($matching in @($mismatches.Keys | Where-Object { $_ -cne $name })) {
-            Assert-Dlss5True (-not $other[0].Contains("its $matching SHA-256")) "The refusal for a differing $name hash also named the matching $matching hash: $($other[0])"
+            Assert-PluriBotTrue (-not $other[0].Contains("its $matching SHA-256")) "The refusal for a differing $name hash also named the matching $matching hash: $($other[0])"
         }
     }
     $mismatch = @(Get-Dlss5PublicationRefusals -Tag 'v1-3' -Candidate $two -Record $record -Pin $pin -Releases $listing -Records $onePassed -EngineReleases $engines)
-    Assert-Dlss5True (@($mismatch | Where-Object { $_.Contains('not the pair its tag v1-3 names') }).Count -eq 1) "A tag of another pair was not refused for it: $($mismatch -join ' | ')"
+    Assert-PluriBotTrue (@($mismatch | Where-Object { $_.Contains('not the pair its tag v1-3 names') }).Count -eq 1) "A tag of another pair was not refused for it: $($mismatch -join ' | ')"
     # The checks read the real candidate's identity as the build writes it, unmarked, on its own pinned engine. Its pair may be a published
     # one, so the listing is left unread, and the only refusal left is the unread listing's.
     $real = Get-PluriBotBootstrapIdentity -Bytes $script:ReleaseBytes -Strict
     $realEngines = @([pscustomobject]@{ tag = ('v' + $real.Version); draft = $false; engine_sha256 = $real.EngineSha256 })
-    Assert-Dlss5Equal ((Get-Dlss5PublicationOutcome -Candidate $real -Releases $null -EngineReleases $realEngines) -join ' | ') "DLSS5-Bot's release listing could not be read." 'The checks refused the real candidate''s identity.'
+    Assert-PluriBotEqual ((Get-Dlss5PublicationOutcome -Candidate $real -Releases $null -EngineReleases $realEngines) -join ' | ') "DLSS5-Bot's release listing could not be read." 'The checks refused the real candidate''s identity.'
 }
 
-Invoke-Dlss5Case 'publication of two candidates for the same successor publishes at most one' {
+Invoke-PluriBotCase 'publication of two candidates for the same successor publishes at most one' {
     # The publish workflow reruns the checks of each candidate in turn, in one concurrency group; once the first is published, the second,
     # a candidate for the same pair or for the other half's successor, finds it in the listing and is refused.
     $engines = @([pscustomobject]@{ tag = 'v1'; draft = $false; engine_sha256 = ('e' * 64) }, [pscustomobject]@{ tag = 'v2'; draft = $false; engine_sha256 = ('f' * 64) })
@@ -272,25 +273,25 @@ Invoke-Dlss5Case 'publication of two candidates for the same successor publishes
         $firstCandidate = New-Dlss5PublicationCandidate @first
         $secondCandidate = New-Dlss5PublicationCandidate @second
         $listing = @([pscustomobject]@{ tag = 'v1-1'; draft = $false }, [pscustomobject]@{ tag = ('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion); draft = $true }, [pscustomobject]@{ tag = ('v' + $secondCandidate.Version + '-' + $secondCandidate.MissionVersion); draft = $true })
-        Assert-Dlss5Equal ((Get-Dlss5PublicationOutcome -Candidate $firstCandidate -Releases $listing -Records $records -EngineReleases $engines -Fields $last) -join ' | ') '' 'The first candidate was refused before anything was published.'
-        Assert-Dlss5Equal ((Get-Dlss5PublicationOutcome -Candidate $secondCandidate -Releases $listing -Records $records -EngineReleases $engines -Fields $last) -join ' | ') '' 'The second candidate was refused before the first was published.'
+        Assert-PluriBotEqual ((Get-Dlss5PublicationOutcome -Candidate $firstCandidate -Releases $listing -Records $records -EngineReleases $engines -Fields $last) -join ' | ') '' 'The first candidate was refused before anything was published.'
+        Assert-PluriBotEqual ((Get-Dlss5PublicationOutcome -Candidate $secondCandidate -Releases $listing -Records $records -EngineReleases $engines -Fields $last) -join ' | ') '' 'The second candidate was refused before the first was published.'
         $after = @($listing | ForEach-Object { if ($_.tag -ceq ('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion)) { [pscustomobject]@{ tag = $_.tag; draft = $false } } else { $_ } })
         $afterRecords = $records.Clone()
         $afterRecords[('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion)] = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $firstCandidate) -Tag ('v' + $firstCandidate.Version + '-' + $firstCandidate.MissionVersion)
         $refusals = @(Get-Dlss5PublicationOutcome -Candidate $secondCandidate -Releases $after -Records $afterRecords -EngineReleases $engines -Fields $last)
-        Assert-Dlss5True (@($refusals | Where-Object { $_.Contains($pair[2]) }).Count -eq 1) "The second candidate $('v' + $secondCandidate.Version + '-' + $secondCandidate.MissionVersion) was not refused for its reason once the first was published: $($refusals -join ' | ')"
+        Assert-PluriBotTrue (@($refusals | Where-Object { $_.Contains($pair[2]) }).Count -eq 1) "The second candidate $('v' + $secondCandidate.Version + '-' + $secondCandidate.MissionVersion) was not refused for its reason once the first was published: $($refusals -join ' | ')"
     }
 }
 
-Invoke-Dlss5Case 'publication release record refuses each malformed field' {
+Invoke-PluriBotCase 'publication release record refuses each malformed field' {
     $candidate = New-Dlss5PublicationCandidate
-    Assert-Dlss5Equal (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate) -Tag 'v1-1').tag 'v1-1' 'A valid release record was refused.'
+    Assert-PluriBotEqual (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate) -Tag 'v1-1').tag 'v1-1' 'A valid release record was refused.'
     $release = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }
     $valid = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate (New-Dlss5PublicationCandidate -Mission 2) -Fields @{ baseline = $release; interop_predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; canonical_before = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; failed_predecessors = @([ordered]@{ tag = 'v1-1'; sha256 = ('2' * 64); failed = 'live-check' }) }) -Tag 'v1-2'
-    Assert-Dlss5Equal $valid.baseline.source 'release' 'A successor''s release record was refused.'
+    Assert-PluriBotEqual $valid.baseline.source 'release' 'A successor''s release record was refused.'
     $selection = @([ordered]@{ case = 'a case'; reason = 'the engine change reaches it' }, [ordered]@{ file = 'Test-DLSS5Publication.ps1'; reason = 'the release tool changed' })
-    Assert-Dlss5Equal @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = $selection }) -Tag 'v1-1').suite_selection).Count 2 'A release record with a selection was refused.'
-    Assert-Dlss5Equal @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = @() }) -Tag 'v1-1').suite_selection).Count 0 'A release record with an empty selection was refused.'
+    Assert-PluriBotEqual @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = $selection }) -Tag 'v1-1').suite_selection).Count 2 'A release record with a selection was refused.'
+    Assert-PluriBotEqual @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = @() }) -Tag 'v1-1').suite_selection).Count 0 'A release record with an empty selection was refused.'
     $rows = [ordered]@{
         'another tag' = @(@{ tag = 'v1-2' }, 'names the tag v1-2, not v1-1')
         'another schema' = @(@{ schema = 2 }, 'is not of schema 1')
@@ -319,7 +320,7 @@ Invoke-Dlss5Case 'publication release record refuses each malformed field' {
         $message = $null
         try { $null = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields $row[0]) -Tag 'v1-1' }
         catch [FormatException] { $message = $_.Exception.Message }
-        Assert-Dlss5True ($null -ne $message -and $message.Contains($row[1])) "The release record with $name was not refused for it: $message"
+        Assert-PluriBotTrue ($null -ne $message -and $message.Contains($row[1])) "The release record with $name was not refused for it: $message"
     }
 }
 
@@ -330,7 +331,7 @@ function New-Dlss5LongToolReason {
     return $Start + ': ' + ('a long case name ' * 12).Trim()
 }
 
-Invoke-Dlss5Case 'publication child tool helper names a failing tool''s own error' {
+Invoke-PluriBotCase 'publication child tool helper names a failing tool''s own error' {
     # A full-checks step that runs its tool through Invoke-Dlss5ChildScript must still name the tool's reason when the tool throws before it
     # writes its output file. The child colors its error view, as a console that takes color codes makes it do, and the view wraps the long message.
     $folder = Join-Path $script:ScratchRoot 'release-child-script'
@@ -353,16 +354,16 @@ Invoke-Dlss5Case 'publication child tool helper names a failing tool''s own erro
     # Without a wrapped view, the rejoin would go untested while the case still passed.
     $view = @(& pwsh -NoProfile -File $paths['throws'] 2>&1 | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { ([string]$_ -replace ([string][char]27 + '[[][0-9;]*[A-Za-z]'), '').Trim() })
     $underline = @(for ($index = 0; $index -lt $view.Count; $index++) { if ($view[$index] -cmatch '\A[|][ ]*~+\z') { $index } })
-    Assert-Dlss5True ($underline.Count -eq 1 -and ($view.Count - $underline[0] - 1) -gt 1) "The child's error view did not wrap its message across several lines: $($view -join ' / ')"
-    Assert-Dlss5Equal (& $failure 'throws') $reason 'A child''s thrown error did not reach the failure whole and on one line.'
+    Assert-PluriBotTrue ($underline.Count -eq 1 -and ($view.Count - $underline[0] - 1) -gt 1) "The child's error view did not wrap its message across several lines: $($view -join ' / ')"
+    Assert-PluriBotEqual (& $failure 'throws') $reason 'A child''s thrown error did not reach the failure whole and on one line.'
     # The view moves a word too long for one line below an empty gutter line, which must not add a space.
-    Assert-Dlss5Equal (& $failure 'throws a long word') ('X' * 300) 'A child''s error that is one long word did not reach the failure unchanged.'
-    Assert-Dlss5Equal (& $failure 'reports') '2 failed, 5 passed; see the output file' 'A child that wrote no error did not fail with its output.'
-    Assert-Dlss5Equal (& $failure 'is silent') 'the fallback' 'A child that wrote nothing did not fail with the fallback.'
-    Assert-Dlss5Equal (@(Invoke-Dlss5ChildScript -Path $paths['passes'] -Arguments @() -Fallback 'unused') -join '|') 'first line|second line' 'A passing child did not return its output.'
+    Assert-PluriBotEqual (& $failure 'throws a long word') ('X' * 300) 'A child''s error that is one long word did not reach the failure unchanged.'
+    Assert-PluriBotEqual (& $failure 'reports') '2 failed, 5 passed; see the output file' 'A child that wrote no error did not fail with its output.'
+    Assert-PluriBotEqual (& $failure 'is silent') 'the fallback' 'A child that wrote nothing did not fail with the fallback.'
+    Assert-PluriBotEqual (@(Invoke-Dlss5ChildScript -Path $paths['passes'] -Arguments @() -Fallback 'unused') -join '|') 'first line|second line' 'A passing child did not return its output.'
 }
 
-Invoke-Dlss5Case 'publication full checks name a failing suite tool''s own error' {
+Invoke-PluriBotCase 'publication full checks name a failing suite tool''s own error' {
     # A suite tool that refuses before it writes its output file, as on a coverage refusal, leaves no file for the FAIL line to point at, so
     # the line must carry the tool's own refusal. The full checks run from a scratch copy of the release tools, where stand-ins for the
     # candidate suite, interop suite, baseline package and baseline suite tools refuse with long reasons, and the record and package make
@@ -389,35 +390,35 @@ Invoke-Dlss5Case 'publication full checks name a failing suite tool''s own error
     $lines = @(& pwsh -NoProfile -File (Join-Path $tools 'Invoke-PostReviewChecks.ps1') -Tag 'v1-2' -Package $package -RecordsRoot (Join-Path $root 'release-records') 2>&1 | ForEach-Object { [string]$_ })
     $code = $LASTEXITCODE
 
-    Assert-Dlss5Equal $code 1 "The full checks did not fail: $($lines -join ' / ')"
+    Assert-PluriBotEqual $code 1 "The full checks did not fail: $($lines -join ' / ')"
     $steps = [ordered]@{
         'the candidate suite and its coverage' = 'Invoke-CandidateSuite.ps1'
         'the interop suite' = 'Invoke-InteropSuite.ps1'
         'the baseline package' = 'Get-ReleasePackage.ps1'
         'the baseline refresh' = 'Invoke-BaselineSuite.ps1'
     }
-    foreach ($step in $steps.Keys) { Assert-Dlss5True ($lines -ccontains "FAIL ${step}: $($reasons[$steps[$step]])") "The step $step did not name its tool's refusal: $($lines -join ' / ')" }
+    foreach ($step in $steps.Keys) { Assert-PluriBotTrue ($lines -ccontains "FAIL ${step}: $($reasons[$steps[$step]])") "The step $step did not name its tool's refusal: $($lines -join ' / ')" }
 }
 
-Invoke-Dlss5Case 'publication verification scans the release record before the author commits it' {
+Invoke-PluriBotCase 'publication verification scans the release record before the author commits it' {
     # The author writes the release record before the verification and commits it only before tagging, so the verifier finds it untracked
     # beside the tracked files.
     $repository = Join-Path $script:ScratchRoot 'publication-text-files'
     $null = New-Item -ItemType Directory -Force (Join-Path $repository 'records/releases')
-    [void](Invoke-Dlss5Git -Repository $repository init)
+    [void](Invoke-PluriBotGit -Repository $repository init)
     $utf8 = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText((Join-Path $repository 'tracked.txt'), "tracked`r`n", $utf8)
-    [void](Invoke-Dlss5Git -Repository $repository add -- 'tracked.txt')
+    [void](Invoke-PluriBotGit -Repository $repository add -- 'tracked.txt')
     $record = Join-Path $repository 'records/releases/v1-1.json'
     [IO.File]::WriteAllText($record, "{ `"where`": `"cafe`" }`r`n", $utf8)
-    Assert-Dlss5Equal ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') '' 'The text check refused an ASCII release record.'
+    Assert-PluriBotEqual ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') '' 'The text check refused an ASCII release record.'
     # The author writes a prompt change's where label by hand, and the record reader accepts any UTF-8, so a literal non-ASCII character can
     # reach the record.
     [IO.File]::WriteAllText($record, "{ `"where`": `"caf$([char]0xE9)`" }`r`n", $utf8)
-    Assert-Dlss5Equal ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') 'records/releases/v1-1.json' 'The text check did not refuse an untracked release record that is not ASCII.'
+    Assert-PluriBotEqual ((Get-Dlss5UnfitTextFiles -Repository $repository -Tag 'v1-1') -join ', ') 'records/releases/v1-1.json' 'The text check did not refuse an untracked release record that is not ASCII.'
 }
 
-Invoke-Dlss5Case 'publication reads a Pluri-Bot release record that is unreadable, incomplete or complete' {
+Invoke-PluriBotCase 'publication reads a Pluri-Bot release record that is unreadable, incomplete or complete' {
     # The contents API response for a record on Pluri-Bot's main branch, as Read-Dlss5EngineReleases receives it; a record is filled in as its
     # release goes on, so an incomplete one is ordinary.
     $content = { param($Record) [pscustomobject]@{ content = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes(($Record | ConvertTo-Json -Depth 5))) } }
@@ -431,11 +432,11 @@ Invoke-Dlss5Case 'publication reads a Pluri-Bot release record that is unreadabl
         $row = $rows[$name]
         if ($row.Count -ne 2) { throw "The engine record row $name is not a pair." }
         $release = ConvertFrom-Dlss5EngineRecord -Tag 'v1' -Content $row[0]
-        Assert-Dlss5True ($release.tag -ceq 'v1' -and -not $release.draft -and $release.engine_sha256 -ceq $row[1]) "The engine record with $name was read wrongly: $($release | ConvertTo-Json -Compress)"
+        Assert-PluriBotTrue ($release.tag -ceq 'v1' -and -not $release.draft -and $release.engine_sha256 -ceq $row[1]) "The engine record with $name was read wrongly: $($release | ConvertTo-Json -Compress)"
     }
 }
 
-Invoke-Dlss5Case 'publication install writes the release''s trust and history before the slot, completes a retry, installs over a failed live check''s release and stops over unexpected bytes' {
+Invoke-PluriBotCase 'publication install writes the release''s trust and history before the slot, completes a retry, installs over a failed live check''s release and stops over unexpected bytes' {
     # The install runs as its own process against an isolated store, with a fixture release record and readback record, the way the
     # release procedure runs it after a passing readback.
     $folder = Join-Path $script:ScratchRoot 'publication-install'
@@ -444,7 +445,7 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     [IO.File]::WriteAllBytes($release, $script:ReleaseBytes)
     $tag = 'v' + $script:ReleasePair
     # The successor a failed live check of the release leads to: the same engine and the next mission version.
-    $successorBytes = New-Dlss5ProjectVariantBytes @{ mission_version = ($script:ReleaseIdentity.MissionVersion + 1) }
+    $successorBytes = New-PluriBotProjectVariantBytes @{ mission_version = ($script:ReleaseIdentity.MissionVersion + 1) }
     $successorIdentity = Get-PluriBotBootstrapIdentity -Bytes $successorBytes -Strict
     $successorPair = [string]$successorIdentity.Version + '-' + [string]$successorIdentity.MissionVersion
     $successor = Join-Path $folder 'successor.cmd'
@@ -473,12 +474,12 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     $install = {
         param([string]$LocalAppData, [string]$Record, [string]$ReleaseTag, [string]$PackagePath)
         $environment = @{ LOCALAPPDATA = $LocalAppData }
-        Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Install-Canonical.ps1'), '-Tag', $ReleaseTag, '-Package', $PackagePath, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
+        Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Install-Canonical.ps1'), '-Tag', $ReleaseTag, '-Package', $PackagePath, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
     }
     $stores = @{}
-    foreach ($name in @('fresh', 'partial', 'unexpected', 'superseded')) { $stores[$name] = Join-Path $folder ($name + '-localappdata'); $null = New-Dlss5TestStore $stores[$name] }
+    foreach ($name in @('fresh', 'partial', 'unexpected', 'superseded')) { $stores[$name] = Join-Path $folder ($name + '-localappdata'); $null = New-PluriBotTestStore $stores[$name] }
     $slotOf = { param($Name) Join-Path $stores[$Name] 'Pluri-Bot\DLSS5-Bot.cmd' }
-    $trustOf = { param($Name) Invoke-Dlss5WithLocalAppData -Path $stores[$Name] -Action { (Read-PluriBotTrustState).Trust } }
+    $trustOf = { param($Name) Invoke-PluriBotWithLocalAppData -Path $stores[$Name] -Action { (Read-PluriBotTrustState).Trust } }
     # The release's engine record and the DLSS history entry it is entitled to, beside its release record.
     $releaseTrusted = { param($Trust) $Trust.EngineEntries[[int]$script:ReleaseIdentity.Version] -ceq $script:ReleaseIdentity.EngineSha256 -and $Trust.Releases[$script:ReleasePair] -ceq $script:ReleaseIdentity.PublishedSha256 -and $Trust.MissionEngines.ContainsKey('dlss5') -and $Trust.MissionEngines['dlss5'].Contains([int]$script:ReleaseIdentity.Version) }
     # The store's files and hashes, without the bootstrap lock, an empty file the install creates to take the lock its guard check runs under.
@@ -486,106 +487,106 @@ Invoke-Dlss5Case 'publication install writes the release''s trust and history be
     # Without a passing readback recorded on this machine, nothing is installed or trusted.
     $before = & $listing 'fresh'
     $refused = & $install $stores['fresh'] $emptyBefore $tag $release
-    $refusedText = ConvertTo-Dlss5UnwrappedText ($refused.StandardError + $refused.StandardOutput)
-    Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refusedText.Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $refusedText"
-    Assert-Dlss5Equal (& $listing 'fresh') $before 'The refused install changed the store.'
+    $refusedText = ConvertTo-PluriBotUnwrappedText ($refused.StandardError + $refused.StandardOutput)
+    Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refusedText.Contains("No passing readback of $tag is recorded")) "The install did not refuse a release without a passing readback: $refusedText"
+    Assert-PluriBotEqual (& $listing 'fresh') $before 'The refused install changed the store.'
     & $passReadback $tag $script:ReleaseIdentity.Sha256
     # An empty slot takes the release with its engine record, its DLSS history entry and its release record; running it again keeps it.
     $first = & $install $stores['fresh'] $emptyBefore $tag $release
-    Assert-Dlss5Equal $first.ExitCode 0 "The install into the empty slot failed: $($first.StandardError)"
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'fresh'))) -Right $script:ReleaseBytes) 'The install did not place the release in the slot.'
-    Assert-Dlss5True (& $releaseTrusted (& $trustOf 'fresh')) 'The install did not record the release''s engine, its DLSS history entry and the release.'
+    Assert-PluriBotEqual $first.ExitCode 0 "The install into the empty slot failed: $($first.StandardError)"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'fresh'))) -Right $script:ReleaseBytes) 'The install did not place the release in the slot.'
+    Assert-PluriBotTrue (& $releaseTrusted (& $trustOf 'fresh')) 'The install did not record the release''s engine, its DLSS history entry and the release.'
     $again = & $install $stores['fresh'] $emptyBefore $tag $release
-    Assert-Dlss5True ($again.ExitCode -eq 0 -and $again.StandardOutput.Contains('already in place')) "A retry over the installed release did not keep it: $($again.StandardOutput) $($again.StandardError)"
+    Assert-PluriBotTrue ($again.ExitCode -eq 0 -and $again.StandardOutput.Contains('already in place')) "A retry over the installed release did not keep it: $($again.StandardOutput) $($again.StandardError)"
     # A stop after the release record and before the engine record and the slot, the order the install writes them in, made by the engine's
     # own writer: the retry writes the engine record with its history entry, and the slot.
-    Invoke-Dlss5WithLocalAppData -Path $stores['partial'] -Action {
+    Invoke-PluriBotWithLocalAppData -Path $stores['partial'] -Action {
         $lock = Enter-PluriBotBootstrapLock
         try { Write-PluriBotReleaseTrust -Identity $script:ReleaseIdentity }
         finally { Exit-PluriBotBootstrapLock -Lock $lock }
     }
     $resumed = & $install $stores['partial'] $emptyBefore $tag $release
-    Assert-Dlss5Equal $resumed.ExitCode 0 "The resumed install failed: $($resumed.StandardError)"
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'partial'))) -Right $script:ReleaseBytes) 'The resumed install did not place the release in the slot.'
-    Assert-Dlss5True (& $releaseTrusted (& $trustOf 'partial')) 'The resumed install did not complete the engine record and its DLSS history entry.'
+    Assert-PluriBotEqual $resumed.ExitCode 0 "The resumed install failed: $($resumed.StandardError)"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'partial'))) -Right $script:ReleaseBytes) 'The resumed install did not place the release in the slot.'
+    Assert-PluriBotTrue (& $releaseTrusted (& $trustOf 'partial')) 'The resumed install did not complete the engine record and its DLSS history entry.'
     # Bytes the record does not expect stop the install with the store as it was.
     [IO.File]::WriteAllBytes((& $slotOf 'unexpected'), $previous)
     $before = & $listing 'unexpected'
     $stopped = & $install $stores['unexpected'] $emptyBefore $tag $release
-    $stoppedText = ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stoppedText.Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $stoppedText"
-    Assert-Dlss5Equal (& $listing 'unexpected') $before 'The stopped install changed the store.'
+    $stoppedText = ConvertTo-PluriBotUnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
+    Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stoppedText.Contains("holds $previousSha256, not nothing")) "The install did not stop over unexpected bytes: $stoppedText"
+    Assert-PluriBotEqual (& $listing 'unexpected') $before 'The stopped install changed the store.'
     # A release whose live check failed stays installed with the trust its install wrote, and its successor's record names it in
     # canonical_before, so the successor installs over it and records itself beside it.
     $earlier = & $install $stores['superseded'] $emptyBefore $tag $release
-    Assert-Dlss5Equal $earlier.ExitCode 0 "Could not install the release that precedes the failed live check: $($earlier.StandardError)"
+    Assert-PluriBotEqual $earlier.ExitCode 0 "Could not install the release that precedes the failed live check: $($earlier.StandardError)"
     $responses = Join-Path $folder 'failed-live-check-responses'
-    Write-Dlss5RecordedRelease -Folder $responses -Package $script:ReleaseBytes -Index @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 404 } }
+    Write-PluriBotRecordedRelease -Folder $responses -Package $script:ReleaseBytes -Index @{ ($script:ReleaseApi + '/releases/latest') = @{ status = 404 } }
     $liveEnvironment = @{ LOCALAPPDATA = $stores['superseded']; PLURI_BOT_TEST_RECORDED_RESPONSES = $responses }
     $canonical = & $slotOf 'superseded'
-    $failedLive = Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $canonical, '--internal-live-check') -InputLines @() -WorkingDirectory $folder -Environment $liveEnvironment
-    Assert-Dlss5Equal $failedLive.ExitCode 1 "The live check did not report a refusal: $($failedLive.StandardError)"
+    $failedLive = Invoke-PluriBotProcessWithInput -FilePath 'cmd.exe' -Arguments @('/d', '/c', $canonical, '--internal-live-check') -InputLines @() -WorkingDirectory $folder -Environment $liveEnvironment
+    Assert-PluriBotEqual $failedLive.ExitCode 1 "The live check did not report a refusal: $($failedLive.StandardError)"
     $report = $failedLive.StandardOutput.Trim() | ConvertFrom-Json
-    Assert-Dlss5True ($report.outcome -ceq 'refused' -and $report.category -ceq 'http' -and $report.reason.Contains('GitHub answered HTTP 404')) "The live check failed for another reason: $($failedLive.StandardOutput)"
+    Assert-PluriBotTrue ($report.outcome -ceq 'refused' -and $report.category -ceq 'http' -and $report.reason.Contains('GitHub answered HTTP 404')) "The live check failed for another reason: $($failedLive.StandardOutput)"
     # The wrapper reports an HTTP refusal as a request to rerun the live check.
     $liveCheck = {
         param([string]$ReleaseTag, [string]$Record, [string]$Responses)
         $environment = @{ LOCALAPPDATA = $stores['superseded']; PLURI_BOT_TEST_RECORDED_RESPONSES = $Responses }
-        Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-LiveCheck.ps1'), '-Tag', $ReleaseTag, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
+        Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-LiveCheck.ps1'), '-Tag', $ReleaseTag, '-RecordsRoot', $records, '-RecordPath', $Record) -InputLines @() -WorkingDirectory $folder -Environment $environment
     }
     $rerun = & $liveCheck $tag $emptyBefore $responses
-    $rerunText = ConvertTo-Dlss5UnwrappedText ($rerun.StandardError + $rerun.StandardOutput)
-    Assert-Dlss5True ($rerun.ExitCode -ne 0 -and $rerun.StandardOutput.Contains('live check retry:') -and $rerunText.Contains("The live check of $tag could not complete (http): run it again later")) "The wrapper did not send an HTTP refusal to a rerun: $rerunText"
+    $rerunText = ConvertTo-PluriBotUnwrappedText ($rerun.StandardError + $rerun.StandardOutput)
+    Assert-PluriBotTrue ($rerun.ExitCode -ne 0 -and $rerun.StandardOutput.Contains('live check retry:') -and $rerunText.Contains("The live check of $tag could not complete (http): run it again later")) "The wrapper did not send an HTTP refusal to a rerun: $rerunText"
     # The engine reports a body read that ends early as disk. A missing body in the recorded responses produces the same category.
     $missingBody = Join-Path $folder 'missing-body-responses'
-    Write-Dlss5RecordedRelease -Folder $missingBody -Package $script:ReleaseBytes
+    Write-PluriBotRecordedRelease -Folder $missingBody -Package $script:ReleaseBytes
     [IO.File]::Delete((Join-Path $missingBody 'package.bin'))
     $incomplete = & $liveCheck $tag $emptyBefore $missingBody
-    $message = ConvertTo-Dlss5UnwrappedText ($incomplete.StandardError + $incomplete.StandardOutput)
-    Assert-Dlss5True ($incomplete.ExitCode -ne 0 -and $incomplete.StandardOutput.Contains('"category":"disk"') -and $incomplete.StandardOutput.Contains('live check retry:') -and $message.Contains("The live check of $tag could not complete (disk): run it again later. Leave live_check unset while the check is pending.")) "The wrapper did not send a disk refusal to a rerun: $message"
+    $message = ConvertTo-PluriBotUnwrappedText ($incomplete.StandardError + $incomplete.StandardOutput)
+    Assert-PluriBotTrue ($incomplete.ExitCode -ne 0 -and $incomplete.StandardOutput.Contains('"category":"disk"') -and $incomplete.StandardOutput.Contains('live check retry:') -and $message.Contains("The live check of $tag could not complete (disk): run it again later. Leave live_check unset while the check is pending.")) "The wrapper did not send a disk refusal to a rerun: $message"
     $badChecksum = Join-Path $folder 'bad-checksum-responses'
-    Write-Dlss5RecordedRelease -Folder $badChecksum -Package $script:ReleaseBytes -Checksum ('0' * 64)
+    Write-PluriBotRecordedRelease -Folder $badChecksum -Package $script:ReleaseBytes -Checksum ('0' * 64)
     $failed = & $liveCheck $tag $emptyBefore $badChecksum
-    Assert-Dlss5True ($failed.ExitCode -ne 0 -and $failed.StandardOutput.Contains('does not match its checksum asset') -and (ConvertTo-Dlss5UnwrappedText ($failed.StandardError + $failed.StandardOutput)).Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a checksum mismatch: $($failed.StandardOutput) $($failed.StandardError)"
+    Assert-PluriBotTrue ($failed.ExitCode -ne 0 -and $failed.StandardOutput.Contains('does not match its checksum asset') -and (ConvertTo-PluriBotUnwrappedText ($failed.StandardError + $failed.StandardOutput)).Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a checksum mismatch: $($failed.StandardOutput) $($failed.StandardError)"
     & $passReadback ('v' + $successorPair) $successorIdentity.Sha256
     $over = & $install $stores['superseded'] $overFailed ('v' + $successorPair) $successor
-    Assert-Dlss5Equal $over.ExitCode 0 "The install over the failed live check's release failed: $($over.StandardError)"
-    Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'superseded'))) -Right $successorBytes) 'The successor did not replace the release whose live check failed.'
+    Assert-PluriBotEqual $over.ExitCode 0 "The install over the failed live check's release failed: $($over.StandardError)"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((& $slotOf 'superseded'))) -Right $successorBytes) 'The successor did not replace the release whose live check failed.'
     $trust = & $trustOf 'superseded'
-    Assert-Dlss5True ((& $releaseTrusted $trust) -and $trust.Releases[$successorPair] -ceq $successorIdentity.PublishedSha256) 'The successor''s install did not record it beside the earlier release.'
+    Assert-PluriBotTrue ((& $releaseTrusted $trust) -and $trust.Releases[$successorPair] -ceq $successorIdentity.PublishedSha256) 'The successor''s install did not record it beside the earlier release.'
     # A latest release other than the installed one is no reason to rerun, so the wrapper stops the release.
     $otherLatest = Join-Path $folder 'other-latest-responses'
-    Write-Dlss5RecordedRelease -Folder $otherLatest -Package $script:ReleaseBytes
+    Write-PluriBotRecordedRelease -Folder $otherLatest -Package $script:ReleaseBytes
     $stopped = & $liveCheck ('v' + $successorPair) $overFailed $otherLatest
-    $stoppedText = ConvertTo-Dlss5UnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.StandardOutput.Contains('live check fail:') -and $stopped.StandardOutput.Contains('"outcome":"other-release"') -and $stoppedText.Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $stoppedText"
+    $stoppedText = ConvertTo-PluriBotUnwrappedText ($stopped.StandardError + $stopped.StandardOutput)
+    Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.StandardOutput.Contains('live check fail:') -and $stopped.StandardOutput.Contains('"outcome":"other-release"') -and $stoppedText.Contains("The live check of v$successorPair failed: stop the release")) "The wrapper did not stop the release over another latest release: $stoppedText"
     # A live check that reports the installed copy current but names another release than the tag being checked also stops the release,
     # because the release record does not describe what is installed.
     $successorLatest = Join-Path $folder 'successor-latest-responses'
-    Write-Dlss5RecordedRelease -Folder $successorLatest -Package $successorBytes
+    Write-PluriBotRecordedRelease -Folder $successorLatest -Package $successorBytes
     $mismatched = & $liveCheck $tag $emptyBefore $successorLatest
-    $mismatchedText = ConvertTo-Dlss5UnwrappedText ($mismatched.StandardError + $mismatched.StandardOutput)
-    Assert-Dlss5True ($mismatched.ExitCode -ne 0 -and $mismatched.StandardOutput.Contains('live check fail:') -and $mismatched.StandardOutput.Contains('"outcome":"current"') -and $mismatched.StandardOutput.Contains("`"tag`":`"v$successorPair`"") -and $mismatchedText.Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a current report of another release: $mismatchedText"
+    $mismatchedText = ConvertTo-PluriBotUnwrappedText ($mismatched.StandardError + $mismatched.StandardOutput)
+    Assert-PluriBotTrue ($mismatched.ExitCode -ne 0 -and $mismatched.StandardOutput.Contains('live check fail:') -and $mismatched.StandardOutput.Contains('"outcome":"current"') -and $mismatched.StandardOutput.Contains("`"tag`":`"v$successorPair`"") -and $mismatchedText.Contains("The live check of $tag failed: stop the release")) "The wrapper did not stop the release over a current report of another release: $mismatchedText"
 }
 
-Invoke-Dlss5Case 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {
+Invoke-PluriBotCase 'publication a tag''s workflow leaves its release a draft, and only the approved publish workflow publishes it' {
     # The workflows run on GitHub, so the case reads what they run: the tag's workflow creates a draft and never publishes, and the one
     # command that publishes a draft runs only in the publish workflow, which only a dispatch starts and whose runs share one concurrency group.
     $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $read = { param($Name) [IO.File]::ReadAllText((Join-Path $repository $Name)) }
     $release = & $read '.github\workflows\release.yml'
     $publish = & $read '.github\workflows\publish.yml'
-    Assert-Dlss5True ($release.Contains("push:`r`n    tags:") -and -not $release.Contains('workflow_dispatch') -and $release.Contains('./tools/Test-Publication.ps1') -and $release.Contains('./tools/New-DraftRelease.ps1') -and -not $release.Contains('Publish-Draft')) 'The tag''s workflow does not build, check and draft only.'
-    Assert-Dlss5True ($publish.Contains("workflow_dispatch:") -and -not $publish.Contains('push:') -and $publish.Contains("concurrency:`r`n  group: dlss5-bot-publication`r`n  cancel-in-progress: false") -and $publish.Contains('./tools/Publish-Draft.ps1')) 'The publish workflow is not dispatched alone in its concurrency group.'
-    Assert-Dlss5True ((& $read 'tools\New-DraftRelease.ps1').Contains(' --draft --verify-tag ')) 'The draft step does not create a draft.'
+    Assert-PluriBotTrue ($release.Contains("push:`r`n    tags:") -and -not $release.Contains('workflow_dispatch') -and $release.Contains('./tools/Test-Publication.ps1') -and $release.Contains('./tools/New-DraftRelease.ps1') -and -not $release.Contains('Publish-Draft')) 'The tag''s workflow does not build, check and draft only.'
+    Assert-PluriBotTrue ($publish.Contains("workflow_dispatch:") -and -not $publish.Contains('push:') -and $publish.Contains("concurrency:`r`n  group: dlss5-bot-publication`r`n  cancel-in-progress: false") -and $publish.Contains('./tools/Publish-Draft.ps1')) 'The publish workflow is not dispatched alone in its concurrency group.'
+    Assert-PluriBotTrue ((& $read 'tools\New-DraftRelease.ps1').Contains(' --draft --verify-tag ')) 'The draft step does not create a draft.'
     $publishing = @(Get-ChildItem -LiteralPath (Join-Path $repository 'tools') -Filter '*.ps1' -File | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('--draft=false') } | ForEach-Object { $_.Name })
-    Assert-Dlss5Equal ($publishing -join ',') 'Publish-Draft.ps1' 'A tool other than the publish workflow''s publishes a draft.'
+    Assert-PluriBotEqual ($publishing -join ',') 'Publish-Draft.ps1' 'A tool other than the publish workflow''s publishes a draft.'
     # The publish step reruns the checks on the draft's own asset before it publishes.
     $draft = & $read 'tools\Publish-Draft.ps1'
-    Assert-Dlss5True ($draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -ge 0 -and $draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -lt $draft.IndexOf('--draft=false', [StringComparison]::Ordinal)) 'The publish step does not rerun the checks before it publishes.'
+    Assert-PluriBotTrue ($draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -ge 0 -and $draft.IndexOf('Test-Publication.ps1', [StringComparison]::Ordinal) -lt $draft.IndexOf('--draft=false', [StringComparison]::Ordinal)) 'The publish step does not rerun the checks before it publishes.'
 }
 
-Invoke-Dlss5Case 'publication draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' {
+Invoke-PluriBotCase 'publication draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' {
     # Each run is the release workflow's draft step, first or rerun, with the stub answering the release listing in the state the row names.
     $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-draft-step' -Package $script:PackageUtf8.GetBytes("draft step package`r`n")
     $tag = $fixture.Tag
@@ -600,38 +601,38 @@ Invoke-Dlss5Case 'publication draft step creates a draft only when the listing s
     $writes = { param($Result) @($Result.Calls | Where-Object { $_ -match '^release (create|upload) ' }) }
     # A listing that cannot be read is no evidence that the tag has no release, so the step creates nothing.
     $unknown = & $run (@(@{ match = $listing; exit = 1 }) + $succeed)
-    Assert-Dlss5True ($unknown.ExitCode -ne 0 -and $unknown.Text.Contains("so whether $tag already has a draft is unknown; nothing was created")) "The draft step did not stop over an unreadable listing: $($unknown.Text)"
-    Assert-Dlss5Equal ((& $writes $unknown) -join ' | ') '' 'The draft step wrote to GitHub after an unreadable listing.'
+    Assert-PluriBotTrue ($unknown.ExitCode -ne 0 -and $unknown.Text.Contains("so whether $tag already has a draft is unknown; nothing was created")) "The draft step did not stop over an unreadable listing: $($unknown.Text)"
+    Assert-PluriBotEqual ((& $writes $unknown) -join ' | ') '' 'The draft step wrote to GitHub after an unreadable listing.'
     # No release with the tag: the first run creates the draft with both files.
     $first = & $run (@(& $listed @([pscustomobject]@{ tag = 'v0-9'; draft = $false; assets = $names })) + $succeed)
     $created = @(& $writes $first)
-    Assert-Dlss5True ($first.ExitCode -eq 0 -and $first.Text.Contains("created the draft $tag")) "The draft step did not create the draft: $($first.Text)"
-    Assert-Dlss5True ($created.Count -eq 1 -and $created[0].StartsWith("release create $tag ", [StringComparison]::Ordinal) -and $created[0].Contains(' --draft --verify-tag ')) "The draft step did not create one draft: $($created -join ' | ')"
+    Assert-PluriBotTrue ($first.ExitCode -eq 0 -and $first.Text.Contains("created the draft $tag")) "The draft step did not create the draft: $($first.Text)"
+    Assert-PluriBotTrue ($created.Count -eq 1 -and $created[0].StartsWith("release create $tag ", [StringComparison]::Ordinal) -and $created[0].Contains(' --draft --verify-tag ')) "The draft step did not create one draft: $($created -join ' | ')"
     # A draft that holds both built files is kept as it is.
     $kept = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })) + $succeed)
-    Assert-Dlss5True ($kept.ExitCode -eq 0 -and $kept.Text.Contains("the draft $tag holds this build")) "The rerun did not keep the complete draft: $($kept.Text)"
-    Assert-Dlss5Equal ((& $writes $kept) -join ' | ') '' 'The rerun wrote to a complete draft.'
+    Assert-PluriBotTrue ($kept.ExitCode -eq 0 -and $kept.Text.Contains("the draft $tag holds this build")) "The rerun did not keep the complete draft: $($kept.Text)"
+    Assert-PluriBotEqual ((& $writes $kept) -join ' | ') '' 'The rerun wrote to a complete draft.'
     # A draft whose checksum upload failed gets that file, and only that file, before the comparison.
     $completed = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = @('DLSS5-Bot.cmd') })) + $succeed)
     $uploads = @(& $writes $completed)
-    Assert-Dlss5True ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded DLSS5-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
-    Assert-Dlss5True ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('DLSS5-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
+    Assert-PluriBotTrue ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded DLSS5-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
+    Assert-PluriBotTrue ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('DLSS5-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
     # A failed upload of the missing file stops the run before the draft's assets are read.
     $unuploaded = & $run (@((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = @('DLSS5-Bot.cmd') })), @{ match = '^release upload '; exit = 1 }) + $succeed)
-    Assert-Dlss5True ($unuploaded.ExitCode -ne 0 -and $unuploaded.Text.Contains("Uploading DLSS5-Bot.cmd.sha256 to the draft $tag failed.")) "The rerun did not stop over a failed upload: $($unuploaded.Text)"
-    Assert-Dlss5Equal (@($unuploaded.Calls | Where-Object { $_ -match '^release (create|download) ' }) -join ' | ') '' 'The rerun went on after a failed upload.'
+    Assert-PluriBotTrue ($unuploaded.ExitCode -ne 0 -and $unuploaded.Text.Contains("Uploading DLSS5-Bot.cmd.sha256 to the draft $tag failed.")) "The rerun did not stop over a failed upload: $($unuploaded.Text)"
+    Assert-PluriBotEqual (@($unuploaded.Calls | Where-Object { $_ -match '^release (create|download) ' }) -join ' | ') '' 'The rerun went on after a failed upload.'
     # A draft holding another package stops with the advice to remove it.
     $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = @{ 'DLSS5-Bot.cmd' = $other; 'DLSS5-Bot.cmd.sha256' = $built['DLSS5-Bot.cmd.sha256'] } })
-    Assert-Dlss5True ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another DLSS5-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another package: $($foreign.Text)"
+    Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another DLSS5-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another package: $($foreign.Text)"
     # Two releases with the tag, or a published one, stop before anything is read or written.
     $twice = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names }, [pscustomobject]@{ tag = $tag; draft = $true; assets = @() })) + $succeed)
-    Assert-Dlss5True ($twice.ExitCode -ne 0 -and $twice.Text.Contains("2 releases carry the tag $tag")) "The rerun did not stop over two drafts: $($twice.Text)"
+    Assert-PluriBotTrue ($twice.ExitCode -ne 0 -and $twice.Text.Contains("2 releases carry the tag $tag")) "The rerun did not stop over two drafts: $($twice.Text)"
     $published = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $false; assets = $names })) + $succeed)
-    Assert-Dlss5True ($published.ExitCode -ne 0 -and $published.Text.Contains("Release $tag is already published.")) "The rerun did not stop over a published release: $($published.Text)"
-    foreach ($result in @($twice, $published)) { Assert-Dlss5Equal (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
+    Assert-PluriBotTrue ($published.ExitCode -ne 0 -and $published.Text.Contains("Release $tag is already published.")) "The rerun did not stop over a published release: $($published.Text)"
+    foreach ($result in @($twice, $published)) { Assert-PluriBotEqual (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
 }
 
-Invoke-Dlss5Case 'publication publish step never publishes a draft whose publication checks refuse' {
+Invoke-PluriBotCase 'publication publish step never publishes a draft whose publication checks refuse' {
     # The publish workflow's step on a draft holding the reviewed package, with the real publication checks, which refuse because the stub
     # cannot list the releases; then with the checks replaced by a passing stand-in, to show that the same fixture otherwise publishes.
     $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-publish-step' -Package $script:ReleaseBytes -Engine ([int]$script:ReleaseIdentity.Version) -Mission ([int]$script:ReleaseIdentity.MissionVersion) -EngineSha256 $script:ReleaseIdentity.EngineSha256 -MissionSha256 $script:ReleaseIdentity.MissionSha256
@@ -645,16 +646,16 @@ Invoke-Dlss5Case 'publication publish step never publishes a draft whose publica
     )
     $edits = { param($Result) @($Result.Calls | Where-Object { $_.StartsWith('release edit ', [StringComparison]::Ordinal) }) }
     $refused = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments @('-Tag', $tag) -Rules $draft
-    Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refused.Text.Contains("REFUSED DLSS5-Bot's release listing could not be read.") -and $refused.Text.Contains("The publication checks refused $tag.")) "The publish step did not stop when the checks refused for the unreadable listing: $($refused.Text)"
-    Assert-Dlss5Equal ((& $edits $refused) -join ' | ') '' 'The publish step published a draft whose checks refused.'
+    Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains("REFUSED DLSS5-Bot's release listing could not be read.") -and $refused.Text.Contains("The publication checks refused $tag.")) "The publish step did not stop when the checks refused for the unreadable listing: $($refused.Text)"
+    Assert-PluriBotEqual ((& $edits $refused) -join ' | ') '' 'The publish step published a draft whose checks refused.'
     [IO.File]::WriteAllText((Join-Path $fixture.Root 'tools\Test-Publication.ps1'), "'PUBLICATION CHECKS PASSED (stand-in)'`r`nexit 0`r`n", [Text.ASCIIEncoding]::new())
     $published = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments @('-Tag', $tag) -Rules $draft
     $edited = @(& $edits $published)
-    Assert-Dlss5True ($published.ExitCode -eq 0 -and $published.Text.Contains("published $tag as the latest release")) "The publish step did not publish after passing checks: $($published.Text)"
-    Assert-Dlss5True ($edited.Count -eq 1 -and $edited[0].Contains('--draft=false --latest')) "The publish step did not publish the draft once: $($edited -join ' | ')"
+    Assert-PluriBotTrue ($published.ExitCode -eq 0 -and $published.Text.Contains("published $tag as the latest release")) "The publish step did not publish after passing checks: $($published.Text)"
+    Assert-PluriBotTrue ($edited.Count -eq 1 -and $edited[0].Contains('--draft=false --latest')) "The publish step did not publish the draft once: $($edited -join ' | ')"
 }
 
-Invoke-Dlss5Case 'publication readback retry keeps a passing record unless GitHub contradicts it, and keeps the run a retry did not start' {
+Invoke-PluriBotCase 'publication readback retry keeps a passing record unless GitHub contradicts it, and keeps the run a retry did not start' {
     # Tools/Publish-Release.ps1 as the author runs it after approval, first on a draft and then as retries on the published release, with
     # its records in a fixture folder.
     $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-readback-retry' -Package $script:PackageUtf8.GetBytes("readback package`r`n")
@@ -681,7 +682,7 @@ Invoke-Dlss5Case 'publication readback retry keeps a passing record unless GitHu
             $assets
         )
         $passed = & $recorded
-        Assert-Dlss5True ($first.ExitCode -eq 0 -and $passed['readback'] -ceq 'pass' -and $passed['run'] -ceq $runUrl -and $passed['workflow'] -ceq 'pass') "The first run did not record a passing readback of its run: $($first.Text)"
+        Assert-PluriBotTrue ($first.ExitCode -eq 0 -and $passed['readback'] -ceq 'pass' -and $passed['run'] -ceq $runUrl -and $passed['workflow'] -ceq 'pass') "The first run did not record a passing readback of its run: $($first.Text)"
         $passedBytes = [IO.File]::ReadAllBytes($publication)
         # A retry that GitHub does not answer, at the latest-release read or at the download, leaves the passing record as it was.
         $rows = @(
@@ -692,10 +693,10 @@ Invoke-Dlss5Case 'publication readback retry keeps a passing record unless GitHu
             if ($row.Count -ne 2) { throw 'A retry row does not hold a name and its rules.' }
             $before = & $samples
             $retry = & $run $row[1]
-            Assert-Dlss5True ($retry.ExitCode -ne 0 -and $retry.Text.Contains("readback inconclusive: kept the passing readback recorded for $tag")) "The retry with an unanswered $($row[0]) did not keep the passing record: $($retry.Text)"
-            Assert-Dlss5True (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($publication)) -Right $passedBytes) "The retry with an unanswered $($row[0]) changed the passing record."
+            Assert-PluriBotTrue ($retry.ExitCode -ne 0 -and $retry.Text.Contains("readback inconclusive: kept the passing readback recorded for $tag")) "The retry with an unanswered $($row[0]) did not keep the passing record: $($retry.Text)"
+            Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($publication)) -Right $passedBytes) "The retry with an unanswered $($row[0]) changed the passing record."
             # The kept record does not keep the retry's anonymous read from its own log.
-            Assert-Dlss5Equal (& $samples) ($before + 1) "The retry with an unanswered $($row[0]) did not append its anonymous read."
+            Assert-PluriBotEqual (& $samples) ($before + 1) "The retry with an unanswered $($row[0]) did not append its anonymous read."
         }
         # Bytes that differ from the reviewed package, published or already read back, contradict the passing record, so each retry starts
         # from that record and turns it into a failed readback that keeps the run.
@@ -714,25 +715,25 @@ Invoke-Dlss5Case 'publication readback retry keeps a passing record unless GitHu
             $stopped = & $run $row[1]
             $record = & $recorded
             [IO.File]::WriteAllBytes($localPackage, $readBack)
-            Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[2])) "The retry did not stop over the differing $($row[0]): $($stopped.Text)"
-            Assert-Dlss5True ($record['readback'] -ceq 'fail' -and $record['run'] -ceq $runUrl -and $record['workflow'] -ceq 'pass') "The retry over the differing $($row[0]) did not record a failed readback beside the earlier run: $(ConvertTo-Json $record -Compress)"
+            Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[2])) "The retry did not stop over the differing $($row[0]): $($stopped.Text)"
+            Assert-PluriBotTrue ($record['readback'] -ceq 'fail' -and $record['run'] -ceq $runUrl -and $record['workflow'] -ceq 'pass') "The retry over the differing $($row[0]) did not record a failed readback beside the earlier run: $(ConvertTo-Json $record -Compress)"
         }
         [IO.File]::WriteAllBytes($publication, $passedBytes)
         # An answer that names another latest release contradicts the readback, so the record fails, and it keeps the run it did not start.
         $contradicted = & $run @($published, (& $latest 'v9-9'), $assets)
         $failed = & $recorded
-        Assert-Dlss5True ($contradicted.ExitCode -ne 0 -and $contradicted.Text.Contains("GitHub did not confirm $tag as the latest release.")) "The retry did not stop over another latest release: $($contradicted.Text)"
-        Assert-Dlss5True ($failed['readback'] -ceq 'fail' -and $failed['latest'] -ceq 'v9-9' -and $failed['run'] -ceq $runUrl -and $failed['workflow'] -ceq 'pass') "The contradicted retry did not record a failed readback beside the earlier run: $(ConvertTo-Json $failed -Compress)"
+        Assert-PluriBotTrue ($contradicted.ExitCode -ne 0 -and $contradicted.Text.Contains("GitHub did not confirm $tag as the latest release.")) "The retry did not stop over another latest release: $($contradicted.Text)"
+        Assert-PluriBotTrue ($failed['readback'] -ceq 'fail' -and $failed['latest'] -ceq 'v9-9' -and $failed['run'] -ceq $runUrl -and $failed['workflow'] -ceq 'pass') "The contradicted retry did not record a failed readback beside the earlier run: $(ConvertTo-Json $failed -Compress)"
         # A later retry that passes still names the run that published the release.
         $recovered = & $run @($published, (& $latest $tag), $assets)
         $again = & $recorded
-        Assert-Dlss5True ($recovered.ExitCode -eq 0 -and $again['readback'] -ceq 'pass' -and $again['run'] -ceq $runUrl -and $again['workflow'] -ceq 'pass') "The passing retry lost the run that published the release: $(ConvertTo-Json $again -Compress)"
-        Assert-Dlss5Equal (@($recovered.Calls | Where-Object { $_ -match '/dispatches |^run watch ' }) -join ' | ') '' 'A retry on the published release started a run.'
+        Assert-PluriBotTrue ($recovered.ExitCode -eq 0 -and $again['readback'] -ceq 'pass' -and $again['run'] -ceq $runUrl -and $again['workflow'] -ceq 'pass') "The passing retry lost the run that published the release: $(ConvertTo-Json $again -Compress)"
+        Assert-PluriBotEqual (@($recovered.Calls | Where-Object { $_ -match '/dispatches |^run watch ' }) -join ' | ') '' 'A retry on the published release started a run.'
     }
     finally { $null = Stop-Dlss5LatestEndpoint -Endpoint $endpoint }
 }
 
-Invoke-Dlss5Case 'publication readback appends what an anonymous reader of the latest release saw, and the read never changes the readback' {
+Invoke-PluriBotCase 'publication readback appends what an anonymous reader of the latest release saw, and the read never changes the readback' {
     # Tools/Publish-Release.ps1 on a published release, rerun once for each answer the anonymous read can get, with the authenticated reads
     # confirming the release, so each run is a retry after a passing readback; then one run whose authenticated read names another release.
     $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-anonymous-latest' -Package $script:PackageUtf8.GetBytes("anonymous latest package`r`n")
@@ -763,25 +764,25 @@ Invoke-Dlss5Case 'publication readback appends what an anonymous reader of the l
             $record = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable -DateKind String
             $sample = (Read-Dlss5AnonymousSamples -Path $log)[-1]
             $expected = $row[2]
-            Assert-Dlss5True ($readback.ExitCode -eq 0 -and $record['readback'] -ceq 'pass' -and $readback.Text.Contains("readback pass: latest $tag")) "The readback with an anonymous $($row[0]) did not pass: $($readback.Text)"
-            Assert-Dlss5Equal (($record.Keys | Sort-Object -CaseSensitive) -join ',') 'checksum,latest,package_sha256,readback,run,tag,workflow' "The readback with an anonymous $($row[0]) changed the fields of its record."
-            Assert-Dlss5True ($sample['time'] -cmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$') "The anonymous $($row[0]) was appended without its UTC time: $(ConvertTo-Json $sample -Compress)"
+            Assert-PluriBotTrue ($readback.ExitCode -eq 0 -and $record['readback'] -ceq 'pass' -and $readback.Text.Contains("readback pass: latest $tag")) "The readback with an anonymous $($row[0]) did not pass: $($readback.Text)"
+            Assert-PluriBotEqual (($record.Keys | Sort-Object -CaseSensitive) -join ',') 'checksum,latest,package_sha256,readback,run,tag,workflow' "The readback with an anonymous $($row[0]) changed the fields of its record."
+            Assert-PluriBotTrue ($sample['time'] -cmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$') "The anonymous $($row[0]) was appended without its UTC time: $(ConvertTo-Json $sample -Compress)"
             $name = @($expected.Keys)[0]
-            Assert-Dlss5True ($sample.Count -eq 2 -and $sample[$name] -ceq $expected[$name]) "The anonymous $($row[0]) was appended as $(ConvertTo-Json $sample -Compress), not $(ConvertTo-Json $expected -Compress)."
-            Assert-Dlss5True ($readback.Text.Contains("anonymous latest read: $($expected[$name])")) "The readback did not report its anonymous $($row[0]): $($readback.Text)"
+            Assert-PluriBotTrue ($sample.Count -eq 2 -and $sample[$name] -ceq $expected[$name]) "The anonymous $($row[0]) was appended as $(ConvertTo-Json $sample -Compress), not $(ConvertTo-Json $expected -Compress)."
+            Assert-PluriBotTrue ($readback.Text.Contains("anonymous latest read: $($expected[$name])")) "The readback did not report its anonymous $($row[0]): $($readback.Text)"
         }
         # Every rerun after a passing readback appended its own sample, and none replaced an earlier one.
         $kept = Read-Dlss5AnonymousSamples -Path $log
-        Assert-Dlss5Equal (@($kept | ForEach-Object { $s = $_; @($s.Keys | Where-Object { $_ -cne 'time' } | ForEach-Object { $s[$_] }) -join '' }) -join ' | ') ("$tag | v0-9 | 503 | unparsable | timeout | no-response") 'The samples of the reruns are not all kept in their order.'
+        Assert-PluriBotEqual (@($kept | ForEach-Object { $s = $_; @($s.Keys | Where-Object { $_ -cne 'time' } | ForEach-Object { $s[$_] }) -join '' }) -join ' | ') ("$tag | v0-9 | 503 | unparsable | timeout | no-response") 'The samples of the reruns are not all kept in their order.'
     }
     finally { $requests = Stop-Dlss5LatestEndpoint -Endpoint $endpoint }
     # Each read the endpoint answered asked as the engine's reader asks, without credentials.
-    Assert-Dlss5Equal $requests.Count 5 'The endpoint did not receive one anonymous read for each answer.'
+    Assert-PluriBotEqual $requests.Count 5 'The endpoint did not receive one anonymous read for each answer.'
     foreach ($request in $requests) {
         $lines = @($request -split "`n")
-        Assert-Dlss5True ($lines[0] -ceq 'GET /repos/astenlund/DLSS5-Bot/releases/latest HTTP/1.1') "The anonymous read did not ask for the latest release: $($lines[0])"
-        foreach ($header in @('Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28', 'User-Agent: Pluri-Bot/1')) { Assert-Dlss5True ($lines -ccontains $header) "The anonymous read did not send '$header': $request" }
-        Assert-Dlss5True (-not ($lines | Where-Object { $_ -match '^Authorization:' })) "The anonymous read sent credentials: $request"
+        Assert-PluriBotTrue ($lines[0] -ceq 'GET /repos/astenlund/DLSS5-Bot/releases/latest HTTP/1.1') "The anonymous read did not ask for the latest release: $($lines[0])"
+        foreach ($header in @('Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28', 'User-Agent: Pluri-Bot/1')) { Assert-PluriBotTrue ($lines -ccontains $header) "The anonymous read did not send '$header': $request" }
+        Assert-PluriBotTrue (-not ($lines | Where-Object { $_ -match '^Authorization:' })) "The anonymous read sent credentials: $request"
     }
     # A readback whose authenticated read names another release fails, and its anonymous read is still appended.
     $failing = Start-Dlss5LatestEndpoint -Answers @(@{ status = 200; body = ('{"tag_name":"' + $tag + '"}') })
@@ -789,11 +790,11 @@ Invoke-Dlss5Case 'publication readback appends what an anonymous reader of the l
     finally { $null = Stop-Dlss5LatestEndpoint -Endpoint $failing }
     $record = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable -DateKind String
     $samples = Read-Dlss5AnonymousSamples -Path $log
-    Assert-Dlss5True ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains("GitHub did not confirm $tag as the latest release.") -and $record['readback'] -ceq 'fail' -and $record['latest'] -ceq 'v0-9') "The readback did not fail over another latest release: $($stopped.Text)"
-    Assert-Dlss5True ($samples.Count -eq 7 -and $samples[-1]['tag'] -ceq $tag) "The failed readback did not append its anonymous read: $(ConvertTo-Json $samples[-1] -Compress)"
+    Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains("GitHub did not confirm $tag as the latest release.") -and $record['readback'] -ceq 'fail' -and $record['latest'] -ceq 'v0-9') "The readback did not fail over another latest release: $($stopped.Text)"
+    Assert-PluriBotTrue ($samples.Count -eq 7 -and $samples[-1]['tag'] -ceq $tag) "The failed readback did not append its anonymous read: $(ConvertTo-Json $samples[-1] -Compress)"
 }
 
-Invoke-Dlss5Case 'publication publish step rereads the latest release for a while before it fails the run' {
+Invoke-PluriBotCase 'publication publish step rereads the latest release for a while before it fails the run' {
     # Tools/Publish-Draft.ps1 with a passing stand-in for the publication checks, so the case reaches the read after the release is published.
     $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-latest-retry' -Package $script:PackageUtf8.GetBytes("latest retry package`r`n")
     $tag = $fixture.Tag
@@ -808,49 +809,49 @@ Invoke-Dlss5Case 'publication publish step rereads the latest release for a whil
     $arguments = @('-Tag', $tag, '-LatestAttempts', '3', '-LatestDelaySeconds', '0')
     # A failed read and an answer that still names the previous release are followed by the answer that names this one.
     $settled = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments $arguments -Rules ($draft + @(@{ match = $latest; times = 1; exit = 1 }, @{ match = $latest; times = 1; stdout = 'v0-9' }, @{ match = $latest; stdout = $tag }))
-    Assert-Dlss5True ($settled.ExitCode -eq 0 -and $settled.Text.Contains("published $tag as the latest release") -and (& $reads $settled) -eq 3) "The publish step did not reread the latest release until it named $($tag): $($settled.Text)"
+    Assert-PluriBotTrue ($settled.ExitCode -eq 0 -and $settled.Text.Contains("published $tag as the latest release") -and (& $reads $settled) -eq 3) "The publish step did not reread the latest release until it named $($tag): $($settled.Text)"
     # The log names each read that did not confirm the release, and the success line the read that did, each with its time after the edit.
     $logged = @(
         "read 1 at [0-9]+[.][0-9] s: GitHub's latest release could not be read"
         'read 2 at [0-9]+[.][0-9] s: GitHub named v0-9 as the latest release'
         ("published $tag as the latest release, sha256 $($fixture.Sha256), confirmed by read 3 at [0-9]+[.][0-9] s after publishing")
     )
-    foreach ($pattern in $logged) { Assert-Dlss5True ($settled.Text -match $pattern) "The publish step's log does not hold the line '$pattern': $($settled.Text)" }
+    foreach ($pattern in $logged) { Assert-PluriBotTrue ($settled.Text -match $pattern) "The publish step's log does not hold the line '$pattern': $($settled.Text)" }
     # An answer that never names this release fails the run after the attempts, saying that the release itself is published.
     $stuck = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments $arguments -Rules ($draft + @(@{ match = $latest; stdout = 'v0-9' }))
-    Assert-Dlss5True ($stuck.ExitCode -ne 0 -and $stuck.Text.Contains("GitHub's last answer named v0-9 as the latest release, not $tag, after 3 reads. $tag itself is published.") -and (& $reads $stuck) -eq 3) "The publish step did not fail after its attempts: $($stuck.Text)"
+    Assert-PluriBotTrue ($stuck.ExitCode -ne 0 -and $stuck.Text.Contains("GitHub's last answer named v0-9 as the latest release, not $tag, after 3 reads. $tag itself is published.") -and (& $reads $stuck) -eq 3) "The publish step did not fail after its attempts: $($stuck.Text)"
     # Reads that all fail end the same way, saying that no read answered.
     $unanswered = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Publish-Draft.ps1' -Arguments $arguments -Rules ($draft + @(@{ match = $latest; exit = 1 }))
-    Assert-Dlss5True ($unanswered.ExitCode -ne 0 -and $unanswered.Text.Contains("GitHub's latest release could not be read in any of 3 reads. $tag itself is published.") -and (& $reads $unanswered) -eq 3) "The publish step did not fail after its unanswered reads: $($unanswered.Text)"
+    Assert-PluriBotTrue ($unanswered.ExitCode -ne 0 -and $unanswered.Text.Contains("GitHub's latest release could not be read in any of 3 reads. $tag itself is published.") -and (& $reads $unanswered) -eq 3) "The publish step did not fail after its unanswered reads: $($unanswered.Text)"
 }
 
-Invoke-Dlss5Case 'publication the privacy sweep passes fixture addresses and URL user information and fails real addresses' {
+Invoke-PluriBotCase 'publication the privacy sweep passes fixture addresses and URL user information and fails real addresses' {
     $repository = Join-Path $script:ScratchRoot 'privacy-sweep'
     $null = New-Item -ItemType Directory -Force $repository
     $null = & git -C $repository init --quiet
-    Assert-Dlss5Equal $LASTEXITCODE 0 'Could not create the swept repository.'
+    Assert-PluriBotEqual $LASTEXITCODE 0 'Could not create the swept repository.'
     $terms = Join-Path $script:ScratchRoot 'privacy-sweep-terms.txt'
     [IO.File]::WriteAllText($terms, "unused-sweep-term`r`n", [Text.ASCIIEncoding]::new())
-    $sweep = { Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1'), '-TermsPath', $terms, '-Root', $repository) -InputLines @() -WorkingDirectory $repository }
+    $sweep = { Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1'), '-TermsPath', $terms, '-Root', $repository) -InputLines @() -WorkingDirectory $repository }
     # Fixture values that the sweep passes: addresses at reserved names, and the user name of a URL.
     $fixtures = @('suite@example.invalid', 'someone@mail.example.com', 'tester@host.test', 'https://user@release-assets.githubusercontent.com/asset')
     [IO.File]::WriteAllText((Join-Path $repository 'fixtures.txt'), ($fixtures -join "`r`n"), [Text.ASCIIEncoding]::new())
     $passed = & $sweep
-    Assert-Dlss5True ($passed.ExitCode -eq 0 -and $passed.StandardOutput.Contains('swept 1 items: 0 hits, 0 exempt')) "The sweep did not pass the fixture addresses: $($passed.StandardOutput) $($passed.StandardError)"
+    Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.StandardOutput.Contains('swept 1 items: 0 hits, 0 exempt')) "The sweep did not pass the fixture addresses: $($passed.StandardOutput) $($passed.StandardError)"
     # The source joins these addresses from parts, so the repository's own sweep does not find them here.
     $real = @(('name' + '@' + 'mail.se'), ('someone' + '@' + 'notexample.com'), ('https://user:secret' + '@' + 'github.com/x'))
     [IO.File]::WriteAllText((Join-Path $repository 'leak.txt'), ($real -join "`r`n"), [Text.ASCIIEncoding]::new())
     $failed = & $sweep
-    Assert-Dlss5True ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
+    Assert-PluriBotTrue ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
 }
 
-Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper of a compared function or a probe, or a missing compared function, stops the comparison' {
+Invoke-PluriBotCase 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper of a compared function or a probe, or a missing compared function, stops the comparison' {
     $folder = Join-Path $script:ScratchRoot 'launch-evidence'
     $null = New-Item -ItemType Directory -Force $folder
     $utf8 = [Text.UTF8Encoding]::new($false)
     $text = $utf8.GetString($script:CandidateBytes)
     $start = 'return [Diagnostics.Process]::Start($Info)'
-    Assert-Dlss5Equal ([regex]::Matches($text, [regex]::Escape($start)).Count) 1 'The package does not hold the start of Start-PluriBotAgentProcess exactly once.'
+    Assert-PluriBotEqual ([regex]::Matches($text, [regex]::Escape($start)).Count) 1 'The package does not hold the start of Start-PluriBotAgentProcess exactly once.'
     $write = {
         param([string]$Name, [string]$Content)
         $path = Join-Path $folder $Name
@@ -874,51 +875,51 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
 
     # Unchanged launch functions carry the earlier probe records forward without reading any.
     $same = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $baseline -ProbeDirectory $probes
-    Assert-Dlss5True ($same.Passed -and ($same.Lines -join ' ').Contains('carry forward')) "Unchanged launch functions did not pass: $($same.Lines -join ' | ')"
+    Assert-PluriBotTrue ($same.Passed -and ($same.Lines -join ' ').Contains('carry forward')) "Unchanged launch functions did not pass: $($same.Lines -join ' | ')"
     # A changed launch function without probe records of the candidate fails, naming both probes.
     $bare = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
     $bareText = $bare.Lines -join ' | '
-    Assert-Dlss5True (-not $bare.Passed -and $bareText.Contains('changed from the baseline: Start-PluriBotAgentProcess') -and $bareText.Contains('tools/Probe-AccountCheck.ps1 has no record') -and $bareText.Contains('tools/Probe-ApprovalModes.ps1 has no record')) "A launch change without probe records did not fail naming both probes: $bareText"
+    Assert-PluriBotTrue (-not $bare.Passed -and $bareText.Contains('changed from the baseline: Start-PluriBotAgentProcess') -and $bareText.Contains('tools/Probe-AccountCheck.ps1 has no record') -and $bareText.Contains('tools/Probe-ApprovalModes.ps1 has no record')) "A launch change without probe records did not fail naming both probes: $bareText"
     # Passing records of another package do not count.
     & $record 'probe-account-20990101T000000Z.json' (& $passingAccount ('0' * 64))
     & $record 'probe-approval-20990101T000000Z.json' @{ candidate_sha256 = ('0' * 64); cells = @((& $cell 'y')) }
     $other = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
-    Assert-Dlss5True (-not $other.Passed -and ($other.Lines -join ' ').Contains('tools/Probe-AccountCheck.ps1 has no record')) "Probe records of another package stood in for the candidate's: $($other.Lines -join ' | ')"
+    Assert-PluriBotTrue (-not $other.Passed -and ($other.Lines -join ' ').Contains('tools/Probe-AccountCheck.ps1 has no record')) "Probe records of another package stood in for the candidate's: $($other.Lines -join ' | ')"
     # Passing records of the candidate stand in for the comparison, and the evidence names them.
     $candidateSha = & $sha256 $changed
     & $record 'probe-account-20990102T000000Z.json' (& $passingAccount $candidateSha)
     & $record 'probe-approval-20990102T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), (& $cell ' Y ')) }
     $probed = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
     $probedText = $probed.Lines -join ' | '
-    Assert-Dlss5True ($probed.Passed -and $probedText.Contains('probe-account-20990102T000000Z.json') -and $probedText.Contains('probe-approval-20990102T000000Z.json')) "Passing probe records of the candidate did not stand in for the comparison: $probedText"
+    Assert-PluriBotTrue ($probed.Passed -and $probedText.Contains('probe-account-20990102T000000Z.json') -and $probedText.Contains('probe-approval-20990102T000000Z.json')) "Passing probe records of the candidate did not stand in for the comparison: $probedText"
     # A later failed rerun decides over the earlier pass: a cell answered otherwise, and an account check whose output the parser refused.
     & $record 'probe-approval-20990103T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), (& $cell 'n: no auto mode shown')) }
     & $record 'probe-account-20990103T000000Z.json' @{ candidate_sha256 = $candidateSha; routes = @(@{ route = 'direct' }); contract_matches_engine = $false }
     $failed = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
     $failedText = $failed.Lines -join ' | '
-    Assert-Dlss5True (-not $failed.Passed -and $failedText.Contains('tools/Probe-AccountCheck.ps1 does not pass on the candidate') -and $failedText.Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate') -and $failedText.Contains('answered y')) "A failed probe rerun did not fail the evidence: $failedText"
+    Assert-PluriBotTrue (-not $failed.Passed -and $failedText.Contains('tools/Probe-AccountCheck.ps1 does not pass on the candidate') -and $failedText.Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate') -and $failedText.Contains('answered y')) "A failed probe rerun did not fail the evidence: $failedText"
     # A host that is not installed leaves a cell without an exit code, which fails the approval record.
     & $record 'probe-account-20990104T000000Z.json' (& $passingAccount $candidateSha)
     & $record 'probe-approval-20990104T000000Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y'), @{ host = 'codex'; mode = 'auto'; result = 'host not installed' }) }
     $absentHost = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
-    Assert-Dlss5True (-not $absentHost.Passed -and ($absentHost.Lines -join ' ').Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate')) "An approval record with a host not installed passed: $($absentHost.Lines -join ' | ')"
+    Assert-PluriBotTrue (-not $absentHost.Passed -and ($absentHost.Lines -join ' ').Contains('tools/Probe-ApprovalModes.ps1 does not pass on the candidate')) "An approval record with a host not installed passed: $($absentHost.Lines -join ' | ')"
     # A newer record that cannot be read, as an interrupted probe write leaves a truncated or empty file, decides over an earlier pass, because
     # the outcome of its run is unknown.
     & $record 'probe-approval-20990104T000001Z.json' @{ candidate_sha256 = $candidateSha; cells = @((& $cell 'y')) }
     $recovered = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
-    Assert-Dlss5True $recovered.Passed "A passing rerun did not settle the evidence: $($recovered.Lines -join ' | ')"
+    Assert-PluriBotTrue $recovered.Passed "A passing rerun did not settle the evidence: $($recovered.Lines -join ' | ')"
     [IO.File]::WriteAllText((Join-Path $probes 'probe-approval-20990104T000002Z.json'), '{"candidate_sha256":', $utf8)
     [IO.File]::WriteAllText((Join-Path $probes 'probe-account-20990104T000002Z.json'), '', $utf8)
     $unreadable = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $changed -ProbeDirectory $probes
     $unreadableText = $unreadable.Lines -join ' | '
-    Assert-Dlss5True (-not $unreadable.Passed -and $unreadableText.Contains('probe-approval-20990104T000002Z.json') -and $unreadableText.Contains('probe-account-20990104T000002Z.json') -and $unreadableText.Contains('could not be read')) "An unreadable newer probe record let an earlier pass decide: $unreadableText"
+    Assert-PluriBotTrue (-not $unreadable.Passed -and $unreadableText.Contains('probe-approval-20990104T000002Z.json') -and $unreadableText.Contains('probe-account-20990104T000002Z.json') -and $unreadableText.Contains('could not be read')) "An unreadable newer probe record let an earlier pass decide: $unreadableText"
     # A compared function that calls an unclassified payload function stops the comparison, and passing records of that package do not help.
     $driftSha = & $sha256 $drift
     & $record 'probe-account-20990105T000000Z.json' (& $passingAccount $driftSha)
     & $record 'probe-approval-20990105T000000Z.json' @{ candidate_sha256 = $driftSha; cells = @((& $cell 'y')) }
     $unclassified = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $drift -ProbeDirectory $probes
     $unclassifiedText = $unclassified.Lines -join ' | '
-    Assert-Dlss5True (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
+    Assert-PluriBotTrue (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
     # A candidate that no longer defines a compared function stops the comparison, as a release that renames or removes a launch function
     # would, and passing records of that package do not help.
     $renamed = & $write 'renamed.cmd' $text.Replace($definition, 'function Start-PluriBotSuiteRenamedProcess {')
@@ -927,7 +928,7 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
     & $record 'probe-approval-20990106T000000Z.json' @{ candidate_sha256 = $renamedSha; cells = @((& $cell 'y')) }
     $absent = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $renamed -ProbeDirectory $probes
     $absentText = $absent.Lines -join ' | '
-    Assert-Dlss5True (-not $absent.Passed -and $absentText.Contains('does not define these compared host launch functions') -and $absentText.Contains('Start-PluriBotAgentProcess') -and $absentText.Contains('could not decide')) "A missing compared function did not stop the comparison: $absentText"
+    Assert-PluriBotTrue (-not $absent.Passed -and $absentText.Contains('does not define these compared host launch functions') -and $absentText.Contains('Start-PluriBotAgentProcess') -and $absentText.Contains('could not decide')) "A missing compared function did not stop the comparison: $absentText"
     # A payload function that a probe calls stops the comparison until the tool classifies it. The comparison reads the probes beside
     # itself, so a copy of it runs beside probe copies, one of which calls a helper the fixture payload defines.
     $tools = Join-Path $folder 'tools'
@@ -936,35 +937,35 @@ Invoke-Dlss5Case 'publication launch evidence takes the comparison or the candid
     $probeCopy = Join-Path $tools 'Probe-AccountCheck.ps1'
     [IO.File]::WriteAllText($probeCopy, [IO.File]::ReadAllText($probeCopy) + "`$null = Get-PluriBotSuiteProbeHelper`r`n", $utf8)
     $probeDrift = & $write 'probe-drift.cmd' $text.Replace($definition, "function Get-PluriBotSuiteProbeHelper { }`r`n`r`n$definition")
-    $compared = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $tools 'Compare-LaunchFunctions.ps1'), '-Baseline', $baseline, '-Candidate', $probeDrift) -InputLines @()
-    $comparedText = ConvertTo-Dlss5UnwrappedText ($compared.StandardOutput + $compared.StandardError)
-    Assert-Dlss5True ($compared.ExitCode -notin @(0, 3) -and $comparedText.Contains('neither compared nor exempt') -and $comparedText.Contains('Get-PluriBotSuiteProbeHelper (called by Probe-AccountCheck.ps1)')) "A payload function that a probe calls did not stop the comparison: exit $($compared.ExitCode), $comparedText"
+    $compared = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $tools 'Compare-LaunchFunctions.ps1'), '-Baseline', $baseline, '-Candidate', $probeDrift) -InputLines @()
+    $comparedText = ConvertTo-PluriBotUnwrappedText ($compared.StandardOutput + $compared.StandardError)
+    Assert-PluriBotTrue ($compared.ExitCode -notin @(0, 3) -and $comparedText.Contains('neither compared nor exempt') -and $comparedText.Contains('Get-PluriBotSuiteProbeHelper (called by Probe-AccountCheck.ps1)')) "A payload function that a probe calls did not stop the comparison: exit $($compared.ExitCode), $comparedText"
 }
 
 function Invoke-Dlss5PromptTool {
     param([Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string[]]$Arguments)
 
     # Runs a prompt parity tool in a process of its own and returns its exit code and its unwrapped output, errors included.
-    $result = Invoke-Dlss5ProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', $Script) + $Arguments) -InputLines @()
+    $result = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', $Script) + $Arguments) -InputLines @()
 
-    return [pscustomobject]@{ ExitCode = $result.ExitCode; Text = (ConvertTo-Dlss5UnwrappedText ($result.StandardOutput + $result.StandardError)) }
+    return [pscustomobject]@{ ExitCode = $result.ExitCode; Text = (ConvertTo-PluriBotUnwrappedText ($result.StandardOutput + $result.StandardError)) }
 }
 
-Invoke-Dlss5Case 'publication prompt parity reverses an added or a removed instruction file by its whole-file change, and refuses one the candidate contradicts' {
+Invoke-PluriBotCase 'publication prompt parity reverses an added or a removed instruction file by its whole-file change, and refuses one the candidate contradicts' {
     $folder = Join-Path $script:ScratchRoot 'prompt-parity-files'
     $null = New-Item -ItemType Directory -Force $folder
     $utf8 = [Text.UTF8Encoding]::new($false)
     $newline = [string][char]13 + [char]10
     $mission = $utf8.GetString([byte[]](Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes).MissionFiles['MISSION.md'])
     $listed = '  - {{instruction:bootstrap-changes}}' + $newline + '    Trigger: before proposing, building, or adopting a bootstrap change.' + $newline
-    Assert-Dlss5Equal ([regex]::Matches($mission, [regex]::Escape($listed)).Count) 1 'The candidate''s MISSION.md does not list bootstrap-changes exactly once.'
+    Assert-PluriBotEqual ([regex]::Matches($mission, [regex]::Escape($listed)).Count) 1 'The candidate''s MISSION.md does not list bootstrap-changes exactly once.'
     # A release that adds an instruction file also lists it in MISSION.md, so each case records that edit beside the whole-file change.
     $extended = $listed + '  - {{instruction:suite-extra}}' + $newline + '    Trigger: when the suite asks for it.' + $newline
     $extra = 'Suite instruction text.' + $newline + 'Its second line.' + $newline
     $plain = Join-Path $folder 'plain.cmd'
     $added = Join-Path $folder 'added.cmd'
     [IO.File]::WriteAllBytes($plain, $script:CandidateBytes)
-    [IO.File]::WriteAllBytes($added, (New-Dlss5PackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'MISSION.md' = $utf8.GetBytes($mission.Replace($listed, $extended)); 'INSTRUCTIONS.suite-extra.md' = $utf8.GetBytes($extra) })))
+    [IO.File]::WriteAllBytes($added, (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'MISSION.md' = $utf8.GetBytes($mission.Replace($listed, $extended)); 'INSTRUCTIONS.suite-extra.md' = $utf8.GetBytes($extra) })))
     $lf = [string][char]10
     $listing = [ordered]@{ where = 'MISSION.md lists suite-extra'; file = 'MISSION.md'; before = $listed.Replace($newline, $lf); after = $extended.Replace($newline, $lf) }
     $unlisting = [ordered]@{ where = 'MISSION.md no longer lists suite-extra'; file = 'MISSION.md'; before = $extended.Replace($newline, $lf); after = $listed.Replace($newline, $lf) }
@@ -980,22 +981,22 @@ Invoke-Dlss5Case 'publication prompt parity reverses an added or a removed instr
     # Without its whole-file change, an added file is rendered by the candidate alone, and a removed file leaves the restored listing naming a
     # file the candidate lacks.
     $addedBare = & $compare 'added-bare' $plain $added @($listing)
-    Assert-Dlss5True ($addedBare.ExitCode -ne 0 -and $addedBare.Text.Contains('FAIL file|INSTRUCTIONS.suite-extra.md is rendered by only one release')) "An added file without its whole-file change did not fail as rendered by one release: $($addedBare.Text)"
+    Assert-PluriBotTrue ($addedBare.ExitCode -ne 0 -and $addedBare.Text.Contains('FAIL file|INSTRUCTIONS.suite-extra.md is rendered by only one release')) "An added file without its whole-file change did not fail as rendered by one release: $($addedBare.Text)"
     $removedBare = & $compare 'removed-bare' $added $plain @($unlisting)
-    Assert-Dlss5True ($removedBare.ExitCode -ne 0 -and $removedBare.Text.Contains('names a missing instruction file: instruction:suite-extra')) "A removed file without its whole-file change did not fail on the missing instruction file: $($removedBare.Text)"
+    Assert-PluriBotTrue ($removedBare.ExitCode -ne 0 -and $removedBare.Text.Contains('names a missing instruction file: instruction:suite-extra')) "A removed file without its whole-file change did not fail on the missing instruction file: $($removedBare.Text)"
     # With it, the candidate renders with the baseline's files and both releases match.
     $addedWhole = & $compare 'added-whole' $plain $added @($listing, [ordered]@{ where = 'adds suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'added'; after = $extra })
-    Assert-Dlss5True ($addedWhole.ExitCode -eq 0 -and $addedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $addedWhole.Text.Contains('PASS file|INSTRUCTIONS.bootstrap-changes.md')) "An added file with its whole-file change did not pass: $($addedWhole.Text)"
+    Assert-PluriBotTrue ($addedWhole.ExitCode -eq 0 -and $addedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $addedWhole.Text.Contains('PASS file|INSTRUCTIONS.bootstrap-changes.md')) "An added file with its whole-file change did not pass: $($addedWhole.Text)"
     $removedWhole = & $compare 'removed-whole' $added $plain @($unlisting, [ordered]@{ where = 'removes suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'removed'; before = $extra })
-    Assert-Dlss5True ($removedWhole.ExitCode -eq 0 -and $removedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $removedWhole.Text.Contains('PASS file|INSTRUCTIONS.suite-extra.md')) "A removed file with its whole-file change did not pass: $($removedWhole.Text)"
+    Assert-PluriBotTrue ($removedWhole.ExitCode -eq 0 -and $removedWhole.Text.Contains('ALL PARITY CHECKS PASSED') -and $removedWhole.Text.Contains('PASS file|INSTRUCTIONS.suite-extra.md')) "A removed file with its whole-file change did not pass: $($removedWhole.Text)"
     # A whole-file change that the candidate contradicts refuses the render instead of passing parity.
     $otherText = & $compare 'added-other' $plain $added @($listing, [ordered]@{ where = 'adds suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'added'; after = ('Other text.' + $newline) })
-    Assert-Dlss5True ($otherText.ExitCode -ne 0 -and $otherText.Text.Contains('adds INSTRUCTIONS.suite-extra.md with other text than the candidate holds')) "An added file with other text than the record's passed: $($otherText.Text)"
+    Assert-PluriBotTrue ($otherText.ExitCode -ne 0 -and $otherText.Text.Contains('adds INSTRUCTIONS.suite-extra.md with other text than the candidate holds')) "An added file with other text than the record's passed: $($otherText.Text)"
     $stillHeld = & $compare 'removed-held' $added $added @([ordered]@{ where = 'removes suite-extra'; file = 'INSTRUCTIONS.suite-extra.md'; change = 'removed'; before = $extra })
-    Assert-Dlss5True ($stillHeld.ExitCode -ne 0 -and $stillHeld.Text.Contains('removes INSTRUCTIONS.suite-extra.md, but the candidate still holds it')) "A removed file that the candidate still holds passed: $($stillHeld.Text)"
+    Assert-PluriBotTrue ($stillHeld.ExitCode -ne 0 -and $stillHeld.Text.Contains('removes INSTRUCTIONS.suite-extra.md, but the candidate still holds it')) "A removed file that the candidate still holds passed: $($stillHeld.Text)"
 }
 
-Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruction file whole from the side that holds it, and refuse a change the baseline or the working tree contradicts' {
+Invoke-PluriBotCase 'publication prompt changes carry an added or a removed instruction file whole from the side that holds it, and refuse a change the baseline or the working tree contradicts' {
     # The writer takes its repository from its own location, so the case runs a copy of the tools in a scratch repository with a baseline tag.
     $root = Join-Path $script:ScratchRoot 'prompt-changes-writer'
     $mission = Join-Path $root 'mission-dlss5'
@@ -1010,13 +1011,13 @@ Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruc
     & $write 'MISSION.md' ('@@template' + $newline + 'start' + $newline + '  - {{instruction:gone}}' + $newline + 'end' + $newline)
     & $write 'INSTRUCTIONS.kept.md' ('Kept instruction.' + $newline)
     & $write 'INSTRUCTIONS.gone.md' $gone
-    [void](Invoke-Dlss5Git -Repository $root init)
-    [void](Invoke-Dlss5Git -Repository $root config user.name 'DLSS5 Tests')
-    [void](Invoke-Dlss5Git -Repository $root config user.email 'test@example.invalid')
-    [void](Invoke-Dlss5Git -Repository $root config core.autocrlf false)
-    [void](Invoke-Dlss5Git -Repository $root add -- 'mission-dlss5')
-    [void](Invoke-Dlss5Git -Repository $root commit -m 'test: baseline mission')
-    [void](Invoke-Dlss5Git -Repository $root tag 'v1-1')
+    [void](Invoke-PluriBotGit -Repository $root init)
+    [void](Invoke-PluriBotGit -Repository $root config user.name 'DLSS5 Tests')
+    [void](Invoke-PluriBotGit -Repository $root config user.email 'test@example.invalid')
+    [void](Invoke-PluriBotGit -Repository $root config core.autocrlf false)
+    [void](Invoke-PluriBotGit -Repository $root add -- 'mission-dlss5')
+    [void](Invoke-PluriBotGit -Repository $root commit -m 'test: baseline mission')
+    [void](Invoke-PluriBotGit -Repository $root tag 'v1-1')
     Remove-Item -LiteralPath (Join-Path $mission 'INSTRUCTIONS.gone.md')
     & $write 'INSTRUCTIONS.fresh.md' $fresh
     & $write 'MISSION.md' ('@@template' + $newline + 'start' + $newline + '  - {{instruction:fresh}}' + $newline + 'end' + $newline)
@@ -1036,12 +1037,12 @@ Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruc
         [ordered]@{ where = 'the listing names fresh'; file = 'MISSION.md'; start = 'start'; end = 'end' },
         [ordered]@{ where = 'adds fresh'; file = 'INSTRUCTIONS.fresh.md'; change = 'added' },
         [ordered]@{ where = 'removes gone'; file = 'INSTRUCTIONS.gone.md'; change = 'removed' })
-    Assert-Dlss5True ($written.ExitCode -eq 0 -and $written.Text.Contains('wrote 3 prompt changes')) "The writer did not write the three changes: $($written.Text)"
+    Assert-PluriBotTrue ($written.ExitCode -eq 0 -and $written.Text.Contains('wrote 3 prompt changes')) "The writer did not write the three changes: $($written.Text)"
     $pairs = @((Get-Content -Raw -LiteralPath $output | ConvertFrom-Json -DateKind String).pairs)
-    Assert-Dlss5Equal $pairs[0].before ('start' + $lf + '  - {{instruction:gone}}' + $lf + 'end') 'The anchored change did not cut the baseline block.'
-    Assert-Dlss5Equal $pairs[0].after ('start' + $lf + '  - {{instruction:fresh}}' + $lf + 'end') 'The anchored change did not cut the working tree block.'
-    Assert-Dlss5True ($pairs[1].change -ceq 'added' -and $pairs[1].after -ceq $fresh -and $null -eq $pairs[1].PSObject.Properties['before']) 'The added file did not carry the working tree''s whole text alone.'
-    Assert-Dlss5True ($pairs[2].change -ceq 'removed' -and $pairs[2].before -ceq $gone -and $null -eq $pairs[2].PSObject.Properties['after']) 'The removed file did not carry the baseline''s whole text, endings included, alone.'
+    Assert-PluriBotEqual $pairs[0].before ('start' + $lf + '  - {{instruction:gone}}' + $lf + 'end') 'The anchored change did not cut the baseline block.'
+    Assert-PluriBotEqual $pairs[0].after ('start' + $lf + '  - {{instruction:fresh}}' + $lf + 'end') 'The anchored change did not cut the working tree block.'
+    Assert-PluriBotTrue ($pairs[1].change -ceq 'added' -and $pairs[1].after -ceq $fresh -and $null -eq $pairs[1].PSObject.Properties['before']) 'The added file did not carry the working tree''s whole text alone.'
+    Assert-PluriBotTrue ($pairs[2].change -ceq 'removed' -and $pairs[2].before -ceq $gone -and $null -eq $pairs[2].PSObject.Properties['after']) 'The removed file did not carry the baseline''s whole text, endings included, alone.'
     foreach ($refusal in @(
         @{ Change = [ordered]@{ where = 'adds kept'; file = 'INSTRUCTIONS.kept.md'; change = 'added' }; Reason = 'adds INSTRUCTIONS.kept.md, but the baseline tag v1-1 already holds it' },
         @{ Change = [ordered]@{ where = 'removes kept'; file = 'INSTRUCTIONS.kept.md'; change = 'removed' }; Reason = 'removes INSTRUCTIONS.kept.md, but the working tree still holds it' },
@@ -1050,6 +1051,49 @@ Invoke-Dlss5Case 'publication prompt changes carry an added or a removed instruc
         @{ Change = [ordered]@{ where = 'adds fresh'; file = 'INSTRUCTIONS.fresh.md'; change = 'added'; start = 'Fresh' }; Reason = 'The whole-file prompt change ''adds fresh'' takes no start' },
         @{ Change = [ordered]@{ where = 'cuts gone'; file = 'INSTRUCTIONS.gone.md'; start = 'Gone'; end = 'line.' }; Reason = 'names INSTRUCTIONS.gone.md, which the working tree does not hold' })) {
         $refused = & $run @($refusal.Change)
-        Assert-Dlss5True ($refused.ExitCode -ne 0 -and $refused.Text.Contains($refusal.Reason)) "The writer did not refuse with '$($refusal.Reason)': $($refused.Text)"
+        Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains($refusal.Reason)) "The writer did not refuse with '$($refusal.Reason)': $($refused.Text)"
+    }
+}
+
+Invoke-PluriBotCase 'publication harness pin update takes only a commit on Pluri-Bot''s main, and writes the harness and its pin together' {
+    $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-harness-pin' -Package $script:PackageUtf8.GetBytes("harness pin package`r`n")
+    $tests = Join-Path $fixture.Root 'tests'
+    $null = New-Item -ItemType Directory -Force $tests
+    $harnessPath = Join-Path $tests 'PluriBotHarness.ps1'
+    $pinPath = Join-Path $tests 'harness-pin.json'
+    [IO.File]::WriteAllText($harnessPath, "'old harness'`r`n")
+    [IO.File]::WriteAllText($pinPath, "{}`r`n")
+    $commit = 'a' * 40
+    $harness = $script:PackageUtf8.GetBytes("'new harness'`r`n")
+    $compare = "^api repos/astenlund/Pluri-Bot/compare/$commit[.][.][.]main "
+    $contents = "^api repos/astenlund/Pluri-Bot/contents/tests/PluriBotHarness[.]ps1[?]ref=$commit "
+    $file = @{ match = $contents; stdout = [Convert]::ToBase64String($harness, [Base64FormattingOptions]::InsertLineBreaks) }
+    $run = { param([string]$Name, [object[]]$Rules) Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Update-HarnessPin.ps1' -Arguments @('-Commit', $Name) -Rules $Rules }
+    # Each row: its name, the commit, the stub's rules and the reason the tool gives.
+    $rows = @(
+        , @('an abbreviated commit', $commit.Substring(0, 7), @(), 'Not a full lowercase commit hash: aaaaaaa')
+        , @('a commit GitHub does not know', $commit, @(@{ match = $compare; exit = 1 }), "Commit $commit could not be compared with main of astenlund/Pluri-Bot.")
+        , @('a commit on another branch', $commit, @(@{ match = $compare; stdout = 'diverged' }, $file), "Commit $commit is not on main of astenlund/Pluri-Bot (diverged).")
+        , @('a commit that main does not hold yet', $commit, @(@{ match = $compare; stdout = 'behind' }, $file), "Commit $commit is not on main of astenlund/Pluri-Bot (behind).")
+        , @('a commit without the harness', $commit, @(@{ match = $compare; stdout = 'ahead' }, @{ match = $contents; exit = 1 }), "tests/PluriBotHarness.ps1 could not be read at commit $commit.")
+    )
+    foreach ($row in $rows) {
+        $refused = & $run $row[1] $row[2]
+        Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains($row[3])) "The pin update did not refuse $($row[0]) for its reason: $($refused.Text)"
+        Assert-PluriBotTrue ([IO.File]::ReadAllText($harnessPath) -ceq "'old harness'`r`n" -and [IO.File]::ReadAllText($pinPath) -ceq "{}`r`n") "The pin update refused $($row[0]) but changed the harness or its pin."
+    }
+    # The tool takes the harness only from Pluri-Bot. The stub would serve another repository's harness, so only the missing parameter refuses it.
+    $foreignRules = @(@{ match = '^api repos/other/Pluri-Bot/compare/'; stdout = 'identical' }, @{ match = '^api repos/other/Pluri-Bot/contents/'; stdout = $file.stdout })
+    $foreign = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Update-HarnessPin.ps1' -Arguments @('-Commit', $commit, '-Repository', 'other/Pluri-Bot') -Rules $foreignRules
+    Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("A parameter cannot be found that matches parameter name 'Repository'.")) "The pin update did not refuse another repository: $($foreign.Text)"
+    Assert-PluriBotTrue ([IO.File]::ReadAllText($harnessPath) -ceq "'old harness'`r`n" -and [IO.File]::ReadAllText($pinPath) -ceq "{}`r`n") 'The pin update took another repository''s harness or changed the pin.'
+    # GitHub compares main with the commit, so a commit that main has moved past reads as ahead, and the newest one as identical.
+    foreach ($status in @('ahead', 'identical')) {
+        [IO.File]::WriteAllText($harnessPath, "'old harness'`r`n")
+        $updated = & $run $commit @(@{ match = $compare; stdout = $status }, $file)
+        Assert-PluriBotEqual $updated.ExitCode 0 "The pin update refused a commit on main ($status): $($updated.Text)"
+        Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($harnessPath)) -Right $harness) "The pin update did not write the commit's harness byte for byte ($status)."
+        $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($harness))
+        Assert-PluriBotEqual ([IO.File]::ReadAllText($pinPath)) "{`r`n  `"pluri_bot_commit`": `"$commit`",`r`n  `"harness_sha256`": `"$sha256`"`r`n}`r`n" 'The pin does not name the commit and the harness it wrote.'
     }
 }

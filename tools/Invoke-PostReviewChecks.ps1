@@ -27,7 +27,7 @@ if ((& $hash) -cne $record.package_sha256) { throw "The package $(& $hash) is no
 $folder = Join-Path $RecordsRoot $Tag
 $null = New-Item -ItemType Directory -Force -Path $folder
 # A filter left in the environment would narrow every suite run below.
-foreach ($name in @('DLSS5_TEST_CASE_FILTER', 'DLSS5_TEST_FILE_FILTER')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+foreach ($name in @('PLURI_BOT_TEST_CASE_FILTER', 'PLURI_BOT_TEST_FILE_FILTER')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
 # The saved candidate results name the suite inputs as they are when saved, so those inputs must be the ones the suite ran against.
 $inputsBefore = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1') -BaselinePath $Package -InputsOnly | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'The suite inputs could not be read, so the full checks do not run.' }

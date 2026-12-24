@@ -1,11 +1,11 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Exercises Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1, Compare-BaselineFailures.ps1, the exit code of Invoke-SuiteToFile.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and, from its source, its path resolution, and the case selection of the suite's Test-DLSS5Adder.ps1 against fixtures and stubbed runners, so it needs no console window and no real suite run.
+# Exercises Invoke-BaselineSuite.ps1, Invoke-CandidateSuite.ps1, Compare-BaselineFailures.ps1, the exit code of Invoke-SuiteToFile.ps1, the console host functions of Invoke-SuiteOffscreen.ps1 and, from its source, its path resolution, and the case selection and the summary of the vendored test harness against fixtures and stubbed runners, so it needs no console window and no real suite run.
 $script = Join-Path $PSScriptRoot 'Invoke-BaselineSuite.ps1'
 $candidateScript = Join-Path $PSScriptRoot 'Invoke-CandidateSuite.ps1'
 $compareScript = Join-Path $PSScriptRoot 'Compare-BaselineFailures.ps1'
-$suitePath = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', 'tests', 'Test-DLSS5Adder.ps1'))
+$harnessPath = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..', 'tests', 'PluriBotHarness.ps1'))
 $root = Join-Path ([IO.Path]::GetTempPath()) ('dlss5-baseline-test-' + [Guid]::NewGuid().ToString('N'))
 $tests = Join-Path $root 'tests'
 $failures = [Collections.Generic.List[string]]::new()
@@ -13,8 +13,8 @@ $passed = 0
 
 $fakeRunner = @'
 param([string]$UpdaterPath, [string]$OutputPath)
-$caseFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_CASE_FILTER')
-$fileFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_FILE_FILTER')
+$caseFilter = [Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_CASE_FILTER')
+$fileFilter = [Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_FILE_FILTER')
 Add-Content -LiteralPath $env:FAKE_CALLS -Value "case=[$caseFilter] file=[$fileFilter]"
 if ($env:FAKE_PACKAGE) { [IO.File]::WriteAllText($env:FAKE_PACKAGE, [IO.Path]::GetFileName($UpdaterPath) + '|' + [IO.File]::ReadAllText($UpdaterPath)) }
 $lines = [Collections.Generic.List[string]]::new()
@@ -26,7 +26,7 @@ $failed = $(if ($guard) { 1 } else { 0 })
 $table = @(foreach ($path in @([IO.Directory]::GetFiles($env:FAKE_TESTS, 'Test-DLSS5*.ps1') | Sort-Object)) {
     $text = [IO.File]::ReadAllText($path)
     if ($text.Contains('$script:Failures.Add')) { continue }
-    foreach ($match in [regex]::Matches($text, "Invoke-Dlss5Case '([^']+)'")) {
+    foreach ($match in [regex]::Matches($text, "Invoke-PluriBotCase '([^']+)'")) {
         @{ n = $match.Groups[1].Value; f = [IO.Path]::GetFileName($path); o = $(if ($match.Groups[1].Value -cin @(([string]$env:FAKE_FAILING).Split(';'))) { 'FAIL' } else { 'PASS' }) }
     }
 })
@@ -39,10 +39,13 @@ foreach ($row in $table) {
     $lines.Add("TIME $env:FAKE_MS $($row.o) $($row.f) $($row.n)")
     if ($row.o -eq 'FAIL') { $lines.Add("FAIL $($row.n): boom") }
 }
-if ($env:FAKE_MODE -eq 'late') { $lines.Add("$failed FAILED, $passed PASSED") }
+# The summary the harness prints. In the mode othersummary, a pass takes the summary of the other kind of run.
+$partial = [bool]($caseFilter -or $fileFilter) -ne ($env:FAKE_MODE -eq 'othersummary')
+$summary = $(if ($failed -gt 0) { "$failed FAILED, $passed PASSED" } elseif ($partial) { "PARTIAL RUN PASSED ($passed): a filter selected the cases." } else { "ALL TESTS PASSED ($passed)" })
+if ($env:FAKE_MODE -eq 'late') { $lines.Add($summary) }
 if ($guard) { $lines.Add('FAIL guard for a missing feature: no such function') }
 if ($env:FAKE_MODE -eq 'miscount') { $lines.Add('9 FAILED, 9 PASSED') }
-elseif ($env:FAKE_MODE -notin @('incomplete', 'late')) { $lines.Add("$failed FAILED, $passed PASSED") }
+elseif ($env:FAKE_MODE -notin @('incomplete', 'late')) { $lines.Add($summary) }
 [IO.File]::WriteAllLines($OutputPath, $lines)
 if ($env:FAKE_MODE -eq 'unrestored') { Set-Content -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) 'console-record.json') -Value '{}' }
 exit 1
@@ -50,8 +53,9 @@ exit 1
 
 # The main test file names two historical packages as fixtures paths, one in each quoting and separator form, and a legacy development path that is no longer tracked.
 $mainText = @'
-function Get-Helper { 'fixtures\old.cmd'; "fixtures/quoted.cmd"; 'development\legacy.cmd'; Join-Path $PSScriptRoot 'Hold-DLSS5Guard.ps1' }
-Invoke-Dlss5Case 'main case' { 1 }
+function Get-Helper { 'fixtures\old.cmd'; "fixtures/quoted.cmd"; 'development\legacy.cmd' }
+. (Join-Path $PSScriptRoot 'PluriBotHarness.ps1') -UpdaterPath $UpdaterPath
+Invoke-PluriBotCase 'main case' { 1 }
 . (Join-Path $PSScriptRoot 'Test-DLSS5One.ps1')
 . (Join-Path $PSScriptRoot 'Test-DLSS5Two.ps1')
 '@
@@ -72,9 +76,9 @@ function Initialize-Fixture {
     [void][IO.Directory]::CreateDirectory((Join-Path $root 'development'))
     [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Adder.ps1'), $mainText)
     # The second case reads the folder of the package under test, which the legacy rules treated as reading the hello-world base.
-    [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5One.ps1'), "Invoke-Dlss5Case 'one case' { 1 }`nInvoke-Dlss5Case 'reads folder' { Split-Path -Parent `$UpdaterPath }`n")
-    [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-Dlss5Case 'two case' { 3 }`n")
-    [IO.File]::WriteAllText((Join-Path $tests 'Hold-DLSS5Guard.ps1'), "'holder'`n")
+    [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5One.ps1'), "Invoke-PluriBotCase 'one case' { 1 }`nInvoke-PluriBotCase 'reads folder' { Split-Path -Parent `$UpdaterPath }`n")
+    [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-PluriBotCase 'two case' { 3 }`n")
+    [IO.File]::WriteAllText((Join-Path $tests 'PluriBotHarness.ps1'), "'harness'`n")
     [IO.File]::WriteAllText((Join-Path $tests 'fixtures/old.cmd'), 'old one')
     [IO.File]::WriteAllText((Join-Path $tests 'fixtures/quoted.cmd'), 'quoted one')
     [IO.File]::WriteAllText((Join-Path $root 'development/legacy.cmd'), 'legacy one')
@@ -163,21 +167,21 @@ function Get-ScriptFunctionText {
     return $parsed.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $Name }, $true).Extent.Text
 }
 
-# Runs the suite's real case selection, in a process of its own, over two cases in a driver file, and returns the names that ran.
+# Runs the harness's real case selection, in a process of its own, over two cases in a driver file, and returns the names that ran and the summary.
 function Invoke-RealCaseSelection {
     param([string]$CaseFilter = '', [string]$FileFilter = '')
-    $functions = @(foreach ($name in @('Invoke-Dlss5Case', 'Test-Dlss5SuiteFiltered')) { Get-ScriptFunctionText $name $suitePath })
-    $calls = "`$script:CasesRun = 0`n`$script:Passed = 0`n`$script:Failures = [Collections.Generic.List[string]]::new()`n`$script:CaseTimes = [Collections.Generic.List[object]]::new()`nInvoke-Dlss5Case 'alpha' { 1 }`nInvoke-Dlss5Case 'beta' { 2 }`n"
+    $functions = @(foreach ($name in @('Invoke-PluriBotCase', 'Test-PluriBotSuiteFiltered', 'Complete-PluriBotSuite')) { Get-ScriptFunctionText $name $harnessPath })
+    $calls = "`$script:CasesSelected = 0`n`$script:PartNumber = 1`n`$script:PartCount = 1`n`$script:CasesRun = 0`n`$script:Passed = 0`n`$script:Failures = [Collections.Generic.List[string]]::new()`n`$script:CaseTimes = [Collections.Generic.List[object]]::new()`nInvoke-PluriBotCase 'alpha' { 1 }`nInvoke-PluriBotCase 'beta' { 2 }`nexit (Complete-PluriBotSuite)`n"
     $driver = Join-Path $root 'Test-DLSS5Driver.ps1'
     [IO.File]::WriteAllText($driver, (($functions + $calls) -join "`n"))
-    $env:DLSS5_TEST_CASE_FILTER = $CaseFilter
-    $env:DLSS5_TEST_FILE_FILTER = $FileFilter
+    $env:PLURI_BOT_TEST_CASE_FILTER = $CaseFilter
+    $env:PLURI_BOT_TEST_FILE_FILTER = $FileFilter
     try { $output = @(& pwsh -NoProfile -File $driver 2>&1 | ForEach-Object { "$_" }) }
     finally {
-        $env:DLSS5_TEST_CASE_FILTER = ''
-        $env:DLSS5_TEST_FILE_FILTER = ''
+        $env:PLURI_BOT_TEST_CASE_FILTER = ''
+        $env:PLURI_BOT_TEST_FILE_FILTER = ''
     }
-    return @{ Ran = (@($output | Where-Object { $_ -cmatch '^PASS ' } | ForEach-Object { $_.Substring(5) }) -join ','); Announced = (@($output | Where-Object { $_ -cmatch '^RUN ' }).Count) }
+    return @{ Ran = (@($output | Where-Object { $_ -cmatch '^PASS ' } | ForEach-Object { $_.Substring(5) }) -join ','); Announced = (@($output | Where-Object { $_ -cmatch '^RUN ' }).Count); Summary = $(if ($output.Count -gt 0) { $output[-1] } else { '' }) }
 }
 
 function Set-Package {
@@ -204,10 +208,10 @@ function Read-Json {
 # Runs the candidate suite against candidate.cmd with the fixture's paths, starting from the fixture's candidate record of -StartPackage's bytes,
 # with the given changed cases and selection unless -NoSelection is given. The fake runner reports no guard failure unless -Guard is given.
 function Invoke-Candidate {
-    param([string[]]$Changed = @(), [object[]]$Selection = @(), [string]$StartPackage = 'previous.cmd', [string]$Failing = '', [switch]$Full, [switch]$NoSelection, [switch]$Guard)
+    param([string[]]$Changed = @(), [object[]]$Selection = @(), [string]$StartPackage = 'previous.cmd', [string]$Failing = '', [switch]$Full, [switch]$NoSelection, [switch]$Guard, [string]$Mode = '')
     $env:FAKE_MS = '50'
     $env:FAKE_FAILING = $Failing
-    $env:FAKE_MODE = ''
+    $env:FAKE_MODE = $Mode
     $env:FAKE_GUARD = $(if ($Guard) { '1' } else { '0' })
     $env:FAKE_CALLS = Join-Path $root 'calls.txt'
     $env:FAKE_TESTS = $tests
@@ -327,13 +331,13 @@ try {
         [void](Invoke-Baseline -Ms 200 -Failing 'one case')
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(one\ case)$] file=[]') "unchanged: $(Get-Calls)"
         Assert-That ((Get-Time 'one case') -ceq '200') 'the failure was carried'
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         [void](Invoke-Baseline -Ms 400 -Failing 'one case')
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[Test-DLSS5One.ps1]') "file: $(Get-Calls)"
         Assert-That ((Get-Output).Contains('FAIL one case: boom')) 'the failure is not reported'
     }
     Invoke-Case 'a single-case rerun selects names ordinally, leaving a carried case that differs only in case' {
-        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-Dlss5Case 'ONE CASE' { 5 }`n"
+        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-PluriBotCase 'ONE CASE' { 5 }`n"
         [void](Invoke-Baseline -Ms 100 -Failing 'one case')
         $result = Invoke-Baseline -Ms 200
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
@@ -341,7 +345,7 @@ try {
         Assert-That ((Get-Time 'one case') -ceq '200' -and (Get-Time 'ONE CASE') -ceq '100') 'the case differing only in case reran'
     }
     Invoke-Case 'two failed cases differing only in case both rerun' {
-        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-Dlss5Case 'ONE CASE' { 5 }`n"
+        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-PluriBotCase 'ONE CASE' { 5 }`n"
         [void](Invoke-Baseline -Ms 100 -Failing 'one case;ONE CASE')
         $result = Invoke-Baseline -Ms 200 -Failing 'one case;ONE CASE'
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
@@ -350,7 +354,7 @@ try {
     }
     Invoke-Case 'a change inside one file''s cases reruns only that file' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $result = Invoke-Baseline -Ms 200
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[Test-DLSS5One.ps1]') "calls: $(Get-Calls)"
@@ -365,9 +369,9 @@ try {
         Assert-That ((Get-Calls)[0] -ceq 'case=[] file=[]') "calls: $(Get-Calls)"
         Assert-That ((Get-Time 'main case') -ceq '200') 'not rerun'
     }
-    Invoke-Case 'a change to the guard helper reruns everything' {
+    Invoke-Case 'a change to the test harness reruns everything' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Hold-DLSS5Guard.ps1' "'more'`n"
+        Add-ToFile 'PluriBotHarness.ps1' "'more'`n"
         [void](Invoke-Baseline -Ms 200)
         Assert-That ((Get-Calls)[0] -ceq 'case=[] file=[]') "calls: $(Get-Calls)"
     }
@@ -379,7 +383,7 @@ try {
     }
     Invoke-Case 'an interrupted run fails and keeps the earlier records' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $before = [IO.File]::ReadAllText((Join-Path $root 'state.json'))
         $result = Invoke-Baseline -Ms 200 -Mode 'incomplete'
         Assert-That ($result.Code -ne 0) 'an incomplete run succeeded'
@@ -388,7 +392,7 @@ try {
     }
     Invoke-Case 'a rerun selecting none of a changed file''s cases fails' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $result = Invoke-Baseline -Ms 200 -Mode 'empty'
         Assert-That ($result.Code -ne 0) 'an empty rerun succeeded'
     }
@@ -445,7 +449,7 @@ try {
     }
     Invoke-Case 'a change inside one file''s cases after the record reruns only that file' {
         [void](Invoke-Record)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         [void](Invoke-Baseline -Ms 200)
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[Test-DLSS5One.ps1]') "calls: $(Get-Calls)"
         Assert-That ((Get-Time 'one case') -ceq '200') 'the changed file was not rerun'
@@ -504,7 +508,7 @@ try {
     }
     Invoke-Case 'a console host left unrestored fails the run and keeps the earlier records' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $before = [IO.File]::ReadAllText((Join-Path $root 'state.json'))
         $result = Invoke-Baseline -Ms 200 -Mode 'unrestored'
         Assert-That ($result.Code -ne 0) 'an unrestored run succeeded'
@@ -583,7 +587,7 @@ try {
         [void](Invoke-Baseline -Ms 100)
         $state = [IO.File]::ReadAllText((Join-Path $root 'state.json'))
         $out = Get-Output
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'two case' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'two case' { 4 }`n"
         $result = Invoke-Baseline -Ms 200
         Assert-That ($result.Code -ne 0 -and $result.Text.Contains('reported twice: two case')) "exit $($result.Code): $($result.Text)"
         Assert-That ([IO.File]::ReadAllText((Join-Path $root 'state.json')) -ceq $state) 'the earlier state changed'
@@ -591,7 +595,7 @@ try {
     }
     Invoke-Case 'a rerun from a candidate record adding a name another file carries fails and writes nothing' {
         [void](Invoke-Record)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'two case' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'two case' { 4 }`n"
         $result = Invoke-Baseline -Ms 200
         Assert-That ($result.Code -ne 0 -and $result.Text.Contains('reported twice: two case')) "exit $($result.Code): $($result.Text)"
         Assert-That ((Get-Calls)[0] -ceq 'case=[] file=[Test-DLSS5One.ps1]') "calls: $(Get-Calls)"
@@ -616,9 +620,9 @@ try {
         Assert-That ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-SuiteOffscreen.ps1')) -cmatch '(?m)^Write-Dlss5ConsoleDelegationRecord \$current\s*$') 'the run does not write its record through the atomic function'
     }
     Invoke-Case 'a blank line added inside a shared multi-line string reruns everything' {
-        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { @'`nfirst`nsecond`n'@ }`nInvoke-Dlss5Case 'two case' { 3 }`n")
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { @'`nfirst`nsecond`n'@ }`nInvoke-PluriBotCase 'two case' { 3 }`n")
         [void](Invoke-Baseline -Ms 100)
-        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { @'`nfirst`n`nsecond`n'@ }`nInvoke-Dlss5Case 'two case' { 3 }`n")
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { @'`nfirst`n`nsecond`n'@ }`nInvoke-PluriBotCase 'two case' { 3 }`n")
         [void](Invoke-Baseline -Ms 200)
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "calls: $(Get-Calls)"
     }
@@ -659,8 +663,10 @@ try {
         $self = 'Test-DLSS5Driver.ps1'
         $unfiltered = Invoke-RealCaseSelection
         Assert-That ($unfiltered.Ran -ceq 'alpha,beta' -and $unfiltered.Announced -eq 0) "none: $($unfiltered.Ran), $($unfiltered.Announced) announced"
+        Assert-That ($unfiltered.Summary -ceq 'ALL TESTS PASSED (2)') "none: $($unfiltered.Summary)"
         $byFile = Invoke-RealCaseSelection -FileFilter $self
         Assert-That ($byFile.Ran -ceq 'alpha,beta' -and $byFile.Announced -eq 2) "file: $($byFile.Ran), $($byFile.Announced) announced"
+        Assert-That ($byFile.Summary.StartsWith('PARTIAL RUN PASSED (2): ', [StringComparison]::Ordinal)) "file: $($byFile.Summary)"
         Assert-That ((Invoke-RealCaseSelection -CaseFilter '^alpha$' -FileFilter $self).Ran -ceq 'alpha') 'both matching'
         Assert-That ((Invoke-RealCaseSelection -CaseFilter '^alpha$' -FileFilter 'Test-DLSS5Other.ps1').Ran -ceq '') 'the case matched but the file did not'
         Assert-That ((Invoke-RealCaseSelection -CaseFilter '^gamma$' -FileFilter $self).Ran -ceq '') 'the file matched but the case did not'
@@ -711,8 +717,8 @@ try {
     }
     Invoke-Case 'a rerun missing one changed file''s cases fails and keeps the earlier records' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
-        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-Dlss5Case 'added two' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-PluriBotCase 'added two' { 4 }`n"
         $before = [IO.File]::ReadAllText((Join-Path $root 'state.json'))
         $result = Invoke-Baseline -Ms 200 -Mode 'omit'
         Assert-That ($result.Code -ne 0) 'the rerun succeeded'
@@ -721,9 +727,9 @@ try {
     }
     Invoke-Case 'a change inside the cases of a file its guard stopped runs nothing' {
         [IO.File]::AppendAllText((Join-Path $tests 'Test-DLSS5Adder.ps1'), "`n. (Join-Path `$PSScriptRoot 'Test-DLSS5Guarded.ps1')`n")
-        Add-ToFile 'Test-DLSS5Guarded.ps1' "if (`$true) { `$script:Failures.Add('FAIL guard for a missing feature: no such function'); return }`nInvoke-Dlss5Case 'guarded case' { 1 }`n"
+        Add-ToFile 'Test-DLSS5Guarded.ps1' "if (`$true) { `$script:Failures.Add('FAIL guard for a missing feature: no such function'); return }`nInvoke-PluriBotCase 'guarded case' { 1 }`n"
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5Guarded.ps1' "Invoke-Dlss5Case 'another guarded case' { 2 }`n"
+        Add-ToFile 'Test-DLSS5Guarded.ps1' "Invoke-PluriBotCase 'another guarded case' { 2 }`n"
         $result = Invoke-Baseline -Ms 200
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
         Assert-That ((Get-Calls).Count -eq 0) "calls: $(Get-Calls)"
@@ -735,7 +741,7 @@ try {
         [IO.File]::AppendAllText((Join-Path $tests 'Test-DLSS5Adder.ps1'), "`n. (Join-Path `$PSScriptRoot 'Test-DLSS5Silent.ps1')`n")
         Add-ToFile 'Test-DLSS5Silent.ps1' "# no cases yet`n"
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5Silent.ps1' "Invoke-Dlss5Case 'first case of a file' { 2 }`n"
+        Add-ToFile 'Test-DLSS5Silent.ps1' "Invoke-PluriBotCase 'first case of a file' { 2 }`n"
         [void](Invoke-Baseline -Ms 200)
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "calls: $(Get-Calls)"
         Assert-That ((Get-Output).Contains('Test-DLSS5Silent.ps1 changed and has no earlier results')) 'the wrong rule reran it'
@@ -764,7 +770,7 @@ try {
     }
     Invoke-Case 'a partial run whose summary disagrees with its results keeps the earlier records' {
         [void](Invoke-Baseline -Ms 100)
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $before = [IO.File]::ReadAllText((Join-Path $root 'state.json'))
         $result = Invoke-Baseline -Ms 200 -Mode 'miscount'
         Assert-That ($result.Code -ne 0) 'a contradictory run succeeded'
@@ -799,7 +805,7 @@ try {
         Assert-That ($result.Text.Contains('twice')) "text: $($result.Text)"
     }
     Invoke-Case 'a case marked live-input reruns every time, also from a record' {
-        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-Dlss5Case 'two case' {`n    # live-input: this machine`n    3`n}`n")
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-PluriBotCase 'two case' {`n    # live-input: this machine`n    3`n}`n")
         [void](Invoke-Record)
         $result = Invoke-Baseline -Ms 100
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
@@ -870,7 +876,7 @@ try {
         $inputs = (& pwsh -NoProfile -NonInteractive -File $script -BaselinePath (Join-Path $root 'baseline.cmd') -TestsPath $tests -RunnerPath (Join-Path $root 'runner.ps1') -InputsOnly | Out-String).Trim()
         Assert-That ($LASTEXITCODE -eq 0 -and $inputs.Length -gt 0) "could not read suite inputs: $inputs"
         $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($inputs)))
-        Add-ToFile 'Hold-DLSS5Guard.ps1' ("`n" + "'changed holder'")
+        Add-ToFile 'PluriBotHarness.ps1' ("`n" + "'changed harness'")
         $result = Invoke-Record -ExpectedInputsSha256 $sha256
         Assert-That ($result.Code -ne 0 -and $result.Text.Contains('The suite inputs changed before the results could be saved.')) "wrong result: $($result.Text)"
         Assert-That (-not [IO.File]::Exists((Get-RecordPath))) 'wrote a record for changed suite inputs'
@@ -880,6 +886,11 @@ try {
         $result = Invoke-Record -Lines $filtered
         Assert-That ($result.Code -ne 0) 'a filtered run was recorded'
         Assert-That ($result.Text.Contains('filtered')) "text: $($result.Text)"
+        Assert-That (-not [IO.File]::Exists((Get-RecordPath))) 'wrote a record'
+    }
+    Invoke-Case 'recording refuses the partial summary of a filtered run' {
+        $result = Invoke-Record -Lines (@($script:PassingOutput | Select-Object -SkipLast 1) + 'PARTIAL RUN PASSED (4): a filter selected the cases.')
+        Assert-That ($result.Code -ne 0 -and $result.Text.Contains('is not the summary of a whole run')) "text: $($result.Text)"
         Assert-That (-not [IO.File]::Exists((Get-RecordPath))) 'wrote a record'
     }
     Invoke-Case 'recording refuses a failing, unfinished or miscounted run and writes nothing' {
@@ -944,9 +955,9 @@ try {
         Assert-That $text.Contains('NOTE not run as a changed case: no loaded test file declares guard cases') 'the undeclared changed case is not named'
     }
     Invoke-Case 'the carry rules rerun a changed file and a live-input case, and a shared change runs everything' {
-        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-Dlss5Case 'two case' { 3 }`nInvoke-Dlss5Case 'live case' {`n    # live-input: this machine`n    4`n}`n")
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5Two.ps1'), "function Get-Two { 2 }`nInvoke-PluriBotCase 'two case' { 3 }`nInvoke-PluriBotCase 'live case' {`n    # live-input: this machine`n    4`n}`n")
         New-StartRecord
-        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-Dlss5Case 'added' { 4 }`n"
+        Add-ToFile 'Test-DLSS5One.ps1' "Invoke-PluriBotCase 'added' { 4 }`n"
         $result = Invoke-Candidate
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(one\ case|reads\ folder|added|live\ case|main\ case)$] file=[]') "file and live: $(Get-Calls)"
@@ -959,7 +970,7 @@ try {
         Assert-That ((Get-CandidateOutput).Contains('code the cases share changed; nothing carried')) 'the full run does not say why'
     }
     Invoke-Case 'the rotation takes the stalest unselected cases, rounds its share up and runs what is left when fewer remain' {
-        Add-ToFile 'Test-DLSS5Two.ps1' ((1..7 | ForEach-Object { "Invoke-Dlss5Case 'extra $_' { $_ }`n" }) -join '')
+        Add-ToFile 'Test-DLSS5Two.ps1' ((1..7 | ForEach-Object { "Invoke-PluriBotCase 'extra $_' { $_ }`n" }) -join '')
         New-StartRecord
         $result = Invoke-Candidate
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(extra\ 1|extra\ 2)$] file=[]') "eleven cases sample two, by name on a tie: $(Get-Calls)"
@@ -986,6 +997,14 @@ try {
             Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[] file=[]') "${why}: calls: $(Get-Calls)"
             Assert-That ((Get-CandidateOutput) -cmatch "NOTE full run at \S+: .*$([regex]::Escape($why)); nothing carried") "${why}: output: $(Get-CandidateOutput)"
         }
+    }
+    Invoke-Case 'the candidate suite refuses a pass whose summary is of the other kind of run' {
+        New-StartRecord
+        $filtered = Invoke-Candidate -Mode 'othersummary'
+        Assert-That ($filtered.Code -ne 0 -and $filtered.Text.Contains('is not the summary of a filtered run')) "filtered: $($filtered.Text)"
+        $whole = Invoke-Candidate -Full -Mode 'othersummary'
+        Assert-That ($whole.Code -ne 0 -and $whole.Text.Contains('is not the summary of a whole run')) "whole: $($whole.Text)"
+        Assert-That (-not [IO.File]::Exists((Get-CandidateState))) 'wrote results'
     }
     Invoke-Case 'the candidate suite refuses a missing or unknown selection and runs nothing' {
         New-StartRecord
@@ -1017,7 +1036,7 @@ try {
         New-StartRecord
         [void](Invoke-Candidate)
         $inputs = Get-CandidateInputsSha256
-        Add-ToFile 'Hold-DLSS5Guard.ps1' "`n'changed holder'"
+        Add-ToFile 'PluriBotHarness.ps1' "`n'changed harness'"
         $refused = Invoke-Save -ExpectedInputsSha256 $inputs
         Assert-That ($refused.Code -ne 0 -and $refused.Text.Contains('The suite inputs changed before the results could be saved.')) "changed inputs: $($refused.Text)"
         $refused = Invoke-Save -ExpectedInputsSha256 (Get-CandidateInputsSha256)
@@ -1038,7 +1057,7 @@ try {
     }
     Invoke-Case 'a case removed from a file that keeps other cases is dropped, not carried' {
         New-StartRecord
-        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5One.ps1'), "Invoke-Dlss5Case 'one case' { 1 }`n")
+        [IO.File]::WriteAllText((Join-Path $tests 'Test-DLSS5One.ps1'), "Invoke-PluriBotCase 'one case' { 1 }`n")
         $result = Invoke-Candidate
         Assert-That ($result.Code -eq 0) "exit $($result.Code): $($result.Text)"
         Assert-That ((Get-Calls).Count -eq 1 -and (Get-Calls)[0] -ceq 'case=[(?-i)^(one\ case|main\ case)$] file=[]') "calls: $(Get-Calls)"
@@ -1046,7 +1065,7 @@ try {
         Assert-That ('reads folder' -cnotin $names -and $names.Count -eq 3) "the removed case was carried: $($names -join ', ')"
     }
     Invoke-Case 'the rotation tells apart case names that differ only in letter case' {
-        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-Dlss5Case 'TWO CASE' { 5 }`n"
+        Add-ToFile 'Test-DLSS5Two.ps1' "Invoke-PluriBotCase 'TWO CASE' { 5 }`n"
         New-StartRecord
         Update-Record (Get-RecordPath) { param($record) foreach ($case in $record['cases']) { $case['ranAt'] = $(if ($case['name'] -ceq 'two case') { '20200101T000000Z' } elseif ($case['name'] -ceq 'TWO CASE') { '20240101T000000Z' } else { '20220101T000000Z' }) } }
         $order = @((Read-Json (Get-RecordPath))['cases'] | ForEach-Object { $_['name'] }) -join ','
