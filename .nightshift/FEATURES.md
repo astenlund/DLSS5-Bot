@@ -101,7 +101,7 @@ Run the full post-review pass as a CI job on the reviewed commit, so the publica
 Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
 
 **Requires:** none.
-**External:** publish-run logs and anonymous-latest.jsonl readings from a release published with the tools that record them.
+**External:** a recorded lag in a publish-run log or in anonymous-latest.jsonl, or readings from three more releases after v3-1.
 
 ## Exploring
 
