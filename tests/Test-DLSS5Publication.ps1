@@ -910,7 +910,7 @@ Invoke-PluriBotCase 'publication launch evidence takes the comparison or the can
     & $record 'probe-account-20990105T000000Z.json' (& $passingAccount $driftSha)
     & $record 'probe-approval-20990105T000000Z.json' @{ candidate_sha256 = $driftSha; cells = @((& $cell 'y')) }
     $unclassified = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $drift -ProbeDirectory $probes
-    $unclassifiedText = $unclassified.Lines -join ' | '
+    $unclassifiedText = ConvertTo-PluriBotUnwrappedText ($unclassified.Lines -join "`n")
     Assert-PluriBotTrue (-not $unclassified.Passed -and $unclassifiedText.Contains('Get-PluriBotSuiteDriftHelper (called by Start-PluriBotAgentProcess)') -and $unclassifiedText.Contains('could not decide')) "An unclassified helper did not stop the comparison: $unclassifiedText"
     # A candidate that no longer defines a compared function stops the comparison, as a release that renames or removes a launch function
     # would, and passing records of that package do not help.
@@ -919,7 +919,7 @@ Invoke-PluriBotCase 'publication launch evidence takes the comparison or the can
     & $record 'probe-account-20990106T000000Z.json' (& $passingAccount $renamedSha)
     & $record 'probe-approval-20990106T000000Z.json' @{ candidate_sha256 = $renamedSha; cells = @((& $cell 'y')) }
     $absent = Test-Dlss5LaunchEvidence -Baseline $baseline -Candidate $renamed -ProbeDirectory $probes
-    $absentText = $absent.Lines -join ' | '
+    $absentText = ConvertTo-PluriBotUnwrappedText ($absent.Lines -join "`n")
     Assert-PluriBotTrue (-not $absent.Passed -and $absentText.Contains('does not define these compared host launch functions') -and $absentText.Contains('Start-PluriBotAgentProcess') -and $absentText.Contains('could not decide')) "A missing compared function did not stop the comparison: $absentText"
     # A payload function that a probe calls stops the comparison until the tool classifies it. The comparison reads the probes beside
     # itself, so a copy of it runs beside probe copies, one of which calls a helper the fixture payload defines.
