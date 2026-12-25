@@ -11,7 +11,7 @@ Invoke-PluriBotCase 'package release file is a sectioned dlss5 package in publis
 }
 
 Invoke-PluriBotCase 'package build refuses a release candidate its engine source does not hold, before writing a package' {
-    # live-input: the build reads this repository's pin, mission and Git state, which the baseline's inputs do not track.
+    # live-input: the build reads this repository's Git state, which the suite inputs do not cover.
     # A throwaway Pluri-Bot tree with an engine folder; every refusal comes before the engine is joined, so it needs no engine source.
     $tree = Join-Path $script:ScratchRoot 'package-release-candidate-tree'
     $null = New-Item -ItemType Directory -Force (Join-Path $tree 'engine'), (Join-Path $tree 'tools'), (Join-Path $tree 'docs')
@@ -57,7 +57,7 @@ Invoke-PluriBotCase 'package build refuses a release candidate its engine source
 }
 
 Invoke-PluriBotCase 'package build from a tree is the dev kind, a clean candidate the unmarked release kind, each recording its sources' {
-    # live-input: the build reads this repository's mission, tools and Git state, which the baseline's inputs do not track.
+    # live-input: the build reads this repository's Git state, which the suite inputs do not cover.
     # A throwaway Pluri-Bot tree whose join script writes the candidate's engine form, so the build runs the real assembly of this repository's
     # mission. The output folder's name holds a space and %PATH%, which cmd would expand if a path reached its command line as text.
     $tree = Join-Path $script:ScratchRoot 'package-build-kind-tree'
@@ -89,7 +89,7 @@ Invoke-PluriBotCase 'package build from a tree is the dev kind, a clean candidat
 }
 
 Invoke-PluriBotCase 'package pin update refuses a release whose tag names another engine version, before writing the pin' {
-    # live-input: the pin update reads this repository's mission and vendored engine, which the baseline's inputs do not track.
+    # live-input: the pin update reads this repository's mission and vendored engine, not a fixture.
     # The release's files as a download writes them: the candidate's engine form and the SHA-256 the release publishes for it, under a tag
     # one version above the engine's own.
     $download = Join-Path $script:ScratchRoot 'package-pin-tag'
@@ -119,7 +119,7 @@ Invoke-PluriBotCase 'package pin update refuses a release whose tag names anothe
 }
 
 Invoke-PluriBotCase 'package vendored test harness is the file its pin names' {
-    # live-input: the case reads the harness pin, which the suite inputs do not track.
+    # live-input: the case reads this repository's harness pin, not a fixture.
     $pin = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'harness-pin.json')) | ConvertFrom-Json
     Assert-PluriBotTrue ($pin.pluri_bot_commit -cmatch '\A[0-9a-f]{40}\z') "The harness pin names no full Pluri-Bot commit: $($pin.pluri_bot_commit)"
     $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'PluriBotHarness.ps1'))))

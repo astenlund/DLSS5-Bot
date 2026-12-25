@@ -289,9 +289,8 @@ Invoke-PluriBotCase 'publication release record refuses each malformed field' {
     $release = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }
     $valid = ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate (New-Dlss5PublicationCandidate -Mission 2) -Fields @{ baseline = $release; interop_predecessor = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; last_published = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; canonical_before = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }; failed_predecessors = @([ordered]@{ tag = 'v1-1'; sha256 = ('2' * 64); failed = 'live-check' }) }) -Tag 'v1-2'
     Assert-PluriBotEqual $valid.baseline.source 'release' 'A successor''s release record was refused.'
-    $selection = @([ordered]@{ case = 'a case'; reason = 'the engine change reaches it' }, [ordered]@{ file = 'Test-DLSS5Publication.ps1'; reason = 'the release tool changed' })
-    Assert-PluriBotEqual @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = $selection }) -Tag 'v1-1').suite_selection).Count 2 'A release record with a selection was refused.'
-    Assert-PluriBotEqual @((ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = @() }) -Tag 'v1-1').suite_selection).Count 0 'A release record with an empty selection was refused.'
+    # The record of v3-1 holds this field, which the tools no longer know.
+    Assert-PluriBotEqual (ConvertFrom-Dlss5ReleaseRecord -Text (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields @{ suite_selection = 'anything' }) -Tag 'v1-1').tag 'v1-1' 'A release record with the retired suite_selection was refused.'
     $rows = [ordered]@{
         'another tag' = @(@{ tag = 'v1-2' }, 'names the tag v1-2, not v1-1')
         'another schema' = @(@{ schema = 2 }, 'is not of schema 1')
@@ -307,12 +306,6 @@ Invoke-PluriBotCase 'publication release record refuses each malformed field' {
         'an outcome other than pass or fail' = @(@{ outcomes = [ordered]@{ readback = 'skipped' } }, 'outcome readback is not a known check')
         'a short commit' = @(@{ commit = 'abc123' }, 'commit is not a full commit hash')
         'a list that is not a list' = @(@{ changed_cases = 'none' }, 'changed_cases is not a list')
-        'a selection that is not a list' = @(@{ suite_selection = 'none' }, 'suite_selection is not a list')
-        'a selection entry naming a case and a file' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; file = 'Test-DLSS5Publication.ps1'; reason = 'r' }) }, 'does not name one case or one test file with a reason')
-        'a selection entry without a reason' = @(@{ suite_selection = @([ordered]@{ case = 'a case'; reason = '' }) }, 'does not name one case or one test file with a reason')
-        'a selection entry naming nothing' = @(@{ suite_selection = @([ordered]@{ reason = 'r'; note = 'x' }) }, 'does not name one case or one test file with a reason')
-        'a selection file entry with a slash path' = @(@{ suite_selection = @([ordered]@{ file = 'tests/Test-DLSS5Publication.ps1'; reason = 'r' }) }, 'names the test file tests/Test-DLSS5Publication.ps1 by a path')
-        'a selection file entry with a backslash path' = @(@{ suite_selection = @([ordered]@{ file = 'tests' + [char]92 + 'Test-DLSS5Publication.ps1'; reason = 'r' }) }, ('names the test file tests' + [char]92 + 'Test-DLSS5Publication.ps1 by a path'))
     }
     foreach ($name in $rows.Keys) {
         $row = $rows[$name]
@@ -336,7 +329,7 @@ Invoke-PluriBotCase 'publication child tool helper names a failing tool''s own e
     # writes its output file. The child colors its error view, as a console that takes color codes makes it do, and the view wraps the long message.
     $folder = Join-Path $script:ScratchRoot 'release-child-script'
     $null = New-Item -ItemType Directory -Force $folder
-    $reason = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
+    $reason = New-Dlss5LongToolReason 'Two cases of the loaded test files have the same name'
     $children = [ordered]@{
         'throws' = "`$PSStyle.OutputRendering = 'Ansi'`r`n'ordinary output'`r`nthrow '$reason'`r`n"
         'throws a long word' = "`$PSStyle.OutputRendering = 'Ansi'`r`nthrow ('X' * 300)`r`n"
@@ -366,25 +359,24 @@ Invoke-PluriBotCase 'publication child tool helper names a failing tool''s own e
 Invoke-PluriBotCase 'publication full checks name a failing suite tool''s own error' {
     # A suite tool that refuses before it writes its output file, as on a coverage refusal, leaves no file for the FAIL line to point at, so
     # the line must carry the tool's own refusal. The full checks run from a scratch copy of the release tools, where stand-ins for the
-    # candidate suite, interop suite, baseline package and baseline suite tools refuse with long reasons, and the record and package make
-    # the checks start; every other step fails for want of its tool.
+    # full suite, interop suite and baseline package tools refuse with long reasons, and the record and package make the checks start; every
+    # other step fails for want of its tool. The full suite's stand-in names the package it was given, so that the case tells its two steps apart.
     $root = Join-Path $script:ScratchRoot 'publication-full-checks-errors'
     $tools = Join-Path $root 'tools'
     $null = New-Item -ItemType Directory -Force $tools, (Join-Path $root 'records\releases'), (Join-Path $root 'release-records')
     foreach ($name in @('Invoke-PostReviewChecks.ps1', 'Release-Common.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\tools\$name") -Destination (Join-Path $tools $name) }
     $reasons = [ordered]@{
-        'Invoke-CandidateSuite.ps1' = New-Dlss5LongToolReason 'The suite_selection names a case the loaded test files do not declare'
+        'Invoke-FullSuite.ps1' = New-Dlss5LongToolReason 'The run does not cover the cases it had to run'
         'Invoke-InteropSuite.ps1' = New-Dlss5LongToolReason 'The release record of v1-2 names no interop predecessor'
         'Get-ReleasePackage.ps1' = New-Dlss5LongToolReason 'Neither the release asset nor the tagged commit of v1-1 could be read'
-        'Invoke-BaselineSuite.ps1' = New-Dlss5LongToolReason 'A case that had to rerun did not run exactly once'
     }
-    $stub = "`$PSStyle.OutputRendering = 'Ansi'`r`nif (`$args -contains '-InputsOnly') { '{""inputs"":""fixed""}'; exit 0 }`r`nthrow '{0}'`r`n"
+    $stub = "`$PSStyle.OutputRendering = 'Ansi'`r`nif (`$args -contains '-InputsOnly') { '{""inputs"":""fixed""}'; exit 0 }`r`n`$package = `$(if (`$args -contains '-PackagePath') { ' for ' + [IO.Path]::GetFileName(`$args[[Array]::IndexOf(`$args, '-PackagePath') + 1]) + `$(if (`$args -contains '-ExpectFailures') { ', which may fail' }) })`r`nthrow ('{0}' + `$package)`r`n"
     foreach ($name in $reasons.Keys) { [IO.File]::WriteAllText((Join-Path $tools $name), $stub.Replace('{0}', $reasons[$name]), [Text.UTF8Encoding]::new($false)) }
     $package = Join-Path $root 'DLSS5-Bot.cmd'
     [IO.File]::WriteAllText($package, "full checks package`r`n", [Text.UTF8Encoding]::new($false))
     $candidate = New-Dlss5PublicationCandidate -Mission 2 -Sha256 ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($package))))
     $previous = [ordered]@{ tag = 'v1-1'; sha256 = ('1' * 64) }
-    $fields = @{ baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }; interop_predecessor = $previous; suite_selection = @(); outcomes = [ordered]@{ review = 'pass' } }
+    $fields = @{ baseline = [ordered]@{ source = 'release'; tag = 'v1-1'; sha256 = ('1' * 64) }; interop_predecessor = $previous; outcomes = [ordered]@{ review = 'pass' } }
     [IO.File]::WriteAllText((Join-Path $root 'records\releases\v1-2.json'), (New-Dlss5ReleaseRecordText -Candidate $candidate -Fields $fields), [Text.UTF8Encoding]::new($false))
 
     $lines = @(& pwsh -NoProfile -File (Join-Path $tools 'Invoke-PostReviewChecks.ps1') -Tag 'v1-2' -Package $package -RecordsRoot (Join-Path $root 'release-records') 2>&1 | ForEach-Object { [string]$_ })
@@ -392,12 +384,12 @@ Invoke-PluriBotCase 'publication full checks name a failing suite tool''s own er
 
     Assert-PluriBotEqual $code 1 "The full checks did not fail: $($lines -join ' / ')"
     $steps = [ordered]@{
-        'the candidate suite and its coverage' = 'Invoke-CandidateSuite.ps1'
-        'the interop suite' = 'Invoke-InteropSuite.ps1'
-        'the baseline package' = 'Get-ReleasePackage.ps1'
-        'the baseline refresh' = 'Invoke-BaselineSuite.ps1'
+        'the candidate suite' = $reasons['Invoke-FullSuite.ps1'] + ' for DLSS5-Bot.cmd'
+        'the interop suite' = $reasons['Invoke-InteropSuite.ps1']
+        'the baseline package' = $reasons['Get-ReleasePackage.ps1']
+        'the baseline suite' = $reasons['Invoke-FullSuite.ps1'] + ' for baseline.cmd, which may fail'
     }
-    foreach ($step in $steps.Keys) { Assert-PluriBotTrue ($lines -ccontains "FAIL ${step}: $($reasons[$steps[$step]])") "The step $step did not name its tool's refusal: $($lines -join ' / ')" }
+    foreach ($step in $steps.Keys) { Assert-PluriBotTrue ($lines -ccontains "FAIL ${step}: $($steps[$step])") "The step $step did not name its tool's refusal: $($lines -join ' / ')" }
 }
 
 Invoke-PluriBotCase 'publication verification scans the release record before the author commits it' {

@@ -5,10 +5,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Checks that every failure in a baseline suite output, which Invoke-BaselineSuite.ps1 writes, names a case on the expected-change list:
+# Checks that every failure in a baseline suite output, which Invoke-FullSuite.ps1 writes, names a case on the expected-change list:
 # the cases that the release adds or changes, and so the cases that may fail against the previous release's package. The list holds one
-# case name per line, or a guard failure's text as it follows "FAIL " up to its ": ", exactly as the suite names it. Blank lines and lines
-# that start with # are skipped. A listed case that does not fail is not reported, because a changed case can still pass against the baseline.
+# case name per line, exactly as the suite names it. Blank lines and lines that start with # are skipped. A listed case that does not fail
+# is not reported, because a changed case can still pass against the baseline.
 $lines = @([IO.File]::ReadAllLines($OutputPath))
 $summary = @($lines | Where-Object { $_ -match '^(ALL TESTS PASSED \(\d+\)|\d+ FAILED, \d+ PASSED)$' })
 if ($summary.Count -ne 1) { throw "The baseline output has no single final summary, so the run did not finish: $OutputPath" }
