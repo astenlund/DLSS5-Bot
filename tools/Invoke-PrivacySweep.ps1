@@ -58,32 +58,33 @@ function Test-FixtureAddress([Text.RegularExpressions.Match]$Match, [string]$Tex
     return $Match.Index -ge 3 -and $Text.Substring($Match.Index - 3, 3) -ceq '://'
 }
 
-# Each item is a label, the file path that .privacy-exempt keys on (empty for a commit message), and a block that reads its text.
+# Each item is a label, the file path that .privacy-exempt keys on (empty for a commit message), and the arguments with which Git prints its
+# text, or none for a file of the working tree.
 $items = [Collections.Generic.List[object]]::new()
 if ($Range.Length -gt 0) {
     foreach ($commit in @((Read-GitText @('rev-list', '--reverse', $Range)).Split("`n", [StringSplitOptions]::RemoveEmptyEntries))) {
         $short = $commit.Substring(0, 12)
-        $items.Add([pscustomobject]@{ Label = "$short message"; Path = ''; Read = { Read-GitText @('log', '-1', '--format=%B', $commit) }.GetNewClosure() })
+        $items.Add([pscustomobject]@{ Label = "$short message"; Path = ''; GitArguments = @('log', '-1', '--format=%B', $commit) })
         # A merge commit lists the files it changes against its first parent, so content only a merge introduces is still swept.
         foreach ($file in @((Read-GitText @('diff-tree', '--no-commit-id', '--root', '-r', '-m', '--first-parent', '--name-only', '--diff-filter=d', $commit)).Split("`n", [StringSplitOptions]::RemoveEmptyEntries) | Select-Object -Unique)) {
-            $items.Add([pscustomobject]@{ Label = "$short $file"; Path = $file; Read = { Read-GitText @('show', ($commit + ':' + $file)) }.GetNewClosure() })
+            $items.Add([pscustomobject]@{ Label = "$short $file"; Path = $file; GitArguments = @('show', ($commit + ':' + $file)) })
         }
     }
 }
 elseif ($Revision.Length -gt 0) {
     foreach ($file in @((Read-GitText @('ls-tree', '-r', '--name-only', $Revision)).Split("`n", [StringSplitOptions]::RemoveEmptyEntries))) {
-        $items.Add([pscustomobject]@{ Label = $file; Path = $file; Read = { Read-GitText @('show', ($Revision + ':' + $file)) }.GetNewClosure() })
+        $items.Add([pscustomobject]@{ Label = $file; Path = $file; GitArguments = @('show', ($Revision + ':' + $file)) })
     }
 }
 else {
     foreach ($file in @((Read-GitText @('ls-files', '--cached', '--others', '--exclude-standard')).Split("`n", [StringSplitOptions]::RemoveEmptyEntries))) {
-        $items.Add([pscustomobject]@{ Label = $file; Path = $file; Read = { [IO.File]::ReadAllText((Join-Path $Root $file)) }.GetNewClosure() })
+        $items.Add([pscustomobject]@{ Label = $file; Path = $file; GitArguments = $null })
     }
 }
 $hits = 0
 $exemptHits = 0
 foreach ($item in $items) {
-    $text = & $item.Read
+    $text = if ($null -eq $item.GitArguments) { [IO.File]::ReadAllText((Join-Path $Root $item.Path)) } else { Read-GitText $item.GitArguments }
     foreach ($value in $allowed) { $text = [regex]::Replace($text, [regex]::Escape($value), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase) }
     foreach ($name in $patterns.Keys) {
         $matched = @([regex]::Matches($text, $patterns[$name]))

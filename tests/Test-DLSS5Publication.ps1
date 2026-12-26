@@ -837,6 +837,35 @@ Invoke-PluriBotCase 'publication the privacy sweep passes fixture addresses and 
     Assert-PluriBotTrue ($failed.ExitCode -eq 1 -and $failed.StandardOutput.Contains('HIT leak.txt (email address, 3)') -and -not $failed.StandardOutput.Contains('HIT fixtures.txt')) "The sweep did not fail the real addresses alone: $($failed.StandardOutput) $($failed.StandardError)"
 }
 
+Invoke-PluriBotCase 'publication the privacy sweep reads commits, revisions and files when another command calls it' {
+    $repository = Join-Path $script:ScratchRoot 'privacy-sweep-called'
+    $null = New-Item -ItemType Directory -Force $repository
+    [void](Invoke-PluriBotGit -Repository $repository init --quiet)
+    [void](Invoke-PluriBotGit -Repository $repository config user.name 'Suite')
+    [void](Invoke-PluriBotGit -Repository $repository config user.email 'test@example.invalid')
+    $terms = Join-Path $script:ScratchRoot 'privacy-sweep-called-terms.txt'
+    [IO.File]::WriteAllText($terms, "unused-sweep-term`r`n", [Text.ASCIIEncoding]::new())
+    # The first commit adds an address and the second removes it, so only a sweep of the range finds it.
+    $leak = Join-Path $repository 'leak.txt'
+    [IO.File]::WriteAllText($leak, 'name' + '@' + 'mail.se', [Text.ASCIIEncoding]::new())
+    [void](Invoke-PluriBotGit -Repository $repository add --all)
+    [void](Invoke-PluriBotGit -Repository $repository commit --quiet --message 'add')
+    [IO.File]::WriteAllText($leak, 'clean', [Text.ASCIIEncoding]::new())
+    [void](Invoke-PluriBotGit -Repository $repository commit --quiet --all --message 'remove')
+    $sweep = Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1'
+    $call = {
+        param([string]$Selection)
+        $command = "& '$($sweep.Replace("'", "''"))' -TermsPath '$($terms.Replace("'", "''"))' -Root '$($repository.Replace("'", "''"))' $Selection; exit `$LASTEXITCODE"
+        Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-Command', $command) -InputLines @() -WorkingDirectory $repository
+    }
+    $range = & $call '-Range HEAD'
+    Assert-PluriBotTrue ($range.ExitCode -eq 1 -and $range.StandardOutput -cmatch 'HIT [0-9a-f]{12} leak[.]txt \(email address, 1\)' -and $range.StandardOutput.Contains('swept 4 items: 1 hits, 0 exempt')) "The sweep of the range did not find the removed address: $($range.StandardOutput) $($range.StandardError)"
+    foreach ($selection in @('-Revision HEAD', '')) {
+        $clean = & $call $selection
+        Assert-PluriBotTrue ($clean.ExitCode -eq 0 -and $clean.StandardOutput.Contains('swept 1 items: 0 hits, 0 exempt')) "The sweep with '$selection' did not pass: $($clean.StandardOutput) $($clean.StandardError)"
+    }
+}
+
 Invoke-PluriBotCase 'publication launch evidence takes the comparison or the candidate''s own passing probe records, and an unclassified helper of a compared function or a probe, or a missing compared function, stops the comparison' {
     $folder = Join-Path $script:ScratchRoot 'launch-evidence'
     $null = New-Item -ItemType Directory -Force $folder
