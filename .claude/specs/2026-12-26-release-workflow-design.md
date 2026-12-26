@@ -2,7 +2,7 @@
 
 This spec describes a GitHub Actions workflow that tests, tags, publishes and checks a DLSS5-Bot release. It is the design for the feature "Release suite in CI" in `.nightshift/FEATURES.md`. The workflow replaces most of the release procedure in `AGENTS.md` that the author runs by hand today.
 
-The user agreed to the direction and to the choices that this spec adds on 2026-12-26. The section "Added choices" lists those choices. The build waits until Pluri-Bot has published engine v4 through its own release workflow, on which this design is modeled.
+The user agreed to the direction and to the choices that this spec adds on 2026-12-26. The section "Added choices" lists those choices. This design is modeled on Pluri-Bot's release workflow. The build was to wait until Pluri-Bot had published engine v4 through that workflow, which happened on 2026-12-26 with a passing readback.
 
 ## Goals
 
