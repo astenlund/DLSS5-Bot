@@ -24,7 +24,7 @@ The user agreed to the direction and to the choices that this spec adds on 2026-
 3. **Run the probes if they are needed.** The section "Probe results" describes when they are needed and what the record says about them.
 4. **Get a review.** After a clean verdict, the author records `review` as `pass` and commits the record.
 5. **Push the candidate.** The author runs the privacy sweep over the outgoing range. With the user's go-ahead, the author pushes the reviewed commit as the branch `r/v<engine>-<mission>`. The commit must contain every commit of `main` on GitHub. The push does not move `main`.
-6. **Approve the release.** When the tests have passed, the user approves the environment `release` on GitHub. This one approval covers the tag and the publication.
+6. **Approve the release.** The user approves the environment `release` on GitHub, either right after the push or later. This one approval covers the tag and the publication, but nothing is tagged or published until the tests have passed. An approval covers only its own run, so a fix that is pushed later needs a new one.
 7. **Follow up.** The author fetches `main`, checks the outcomes in the release record and updates the backlog.
 
 ## The workflow
@@ -46,20 +46,21 @@ The job keeps the output of the checks as an artifact, also when a check fails.
 
 ### Release job
 
-The release job starts only after the user's approval, because it uses the environment `release`. Only this job can read the deploy key.
+The release job starts only after the user's approval, because it uses the environment `release`. Only this job can read the deploy key. The job does not depend on the test job in the workflow file, because GitHub would then ask for the approval only after the tests. It waits for the test job itself.
 
 1. Check the approval and the tag rules again.
-2. Build the package again. Its hashes must equal those in the release record. A tag can never be moved, so this check has to come before the tag.
-3. Commit the outcomes `verify` and `post_review_checks` to the release record, on top of the tested commit. Push that commit to `main`, as the tag and to the candidate branch in one atomic push. GitHub refuses the whole push if `main` or the branch has moved since the test job checked it.
-4. Build the package from the tagged commit, run the publication checks again and create the draft release.
-5. Check the draft's own files, publish the draft and read the published files back.
-6. Install the published package as the canonical copy in the runner's empty store, and run the live check.
-7. Commit the outcomes to the release record on `main`. This step runs whenever the tag exists, also when an earlier step failed.
-8. Delete the candidate branch, if every step passed and the branch still names the tagged commit.
+2. Wait for the test job of the same run. Go on only when GitHub reports that it succeeded. If the test job failed or was cancelled, if GitHub gives no clear answer, or if the wait runs out of time, the job stops before anything is tagged.
+3. Build the package again. Its hashes must equal those in the release record. A tag can never be moved, so this check has to come before the tag.
+4. Commit the outcomes `verify` and `post_review_checks` to the release record, on top of the tested commit. Push that commit to `main`, as the tag and to the candidate branch in one atomic push. GitHub refuses the whole push if `main` or the branch has moved since the test job checked it.
+5. Build the package from the tagged commit, run the publication checks again and create the draft release.
+6. Check the draft's own files, publish the draft and read the published files back.
+7. Install the published package as the canonical copy in the runner's empty store, and run the live check.
+8. Commit the outcomes to the release record on `main`. This step runs whenever the tag exists, also when an earlier step failed.
+9. Delete the candidate branch, if every step passed and the branch still names the tagged commit.
 
 The live check is a step of this job and not a job of its own, because GitHub asks for an approval for each job that uses the environment.
 
-The tagged commit differs from the tested commit only in the release record. The record is not part of the package, and step 4 shows that the package built from the tag is still the reviewed one.
+The tagged commit differs from the tested commit only in the release record. The record is not part of the package, and step 5 shows that the package built from the tag is still the reviewed one.
 
 ## The live check
 
@@ -140,14 +141,19 @@ This spec added these points to the agreed direction, and the user accepted them
 2. A `not-run` result carries over to the next release until the probe has run.
 3. The merge probe, `tools/Probe-MissionMerge.ps1`, follows the same rule as the other two. Today a release that changes the merge prompt or the merge flow requires a passing merge probe, which also needs an agent with usage left. No tool checks this requirement today, so under this rule the author would record the result in the same way.
 4. The baseline suite no longer runs locally before the review. An unexpected baseline failure then shows only in the workflow, and fixing it means another review.
+5. The user can approve the release before the tests have passed. This differs from Pluri-Bot, where GitHub asks for the approval only after the tests. The user then does not see the test results before approving, but can still cancel the run until it publishes.
 
 ## To measure before the build
 
-A temporary test branch runs the candidate suite, the baseline suite and the interop suite on a hosted runner. It answers two questions: whether one job has enough time for all three, and whether a case depends on the author's machine in a way that a search of the tests does not show. If one job is too slow, the test job is split by suite. The user approves the push of this branch separately.
+A temporary test branch runs the candidate suite, the baseline suite and the interop suite on a hosted runner, beside a job that uses an environment with an approval but without any key. The user approves the push of this branch and the creation of the environment separately. The run answers three questions:
+
+- **Does one job have enough time for all three suites?** If not, the test job is split by suite, and the release job waits for all the parts.
+- **Does a case depend on the author's machine** in a way that a search of the tests does not show?
+- **Does GitHub ask for the approval while the tests are still running, and can the approved job wait for them** within the time limit of a job? If not, the release job starts after the test job, as in Pluri-Bot, and the user approves after the tests.
 
 ## Acceptance
 
-- The suite covers every new or changed tool against a stub `gh` and a local Git remote. The cases include a branch name that does not match the versions, a `main` or a branch that moves before the push, a rebuild with other hashes, a rerun after each step that follows the tag, each row of the live check table and each probe result.
+- The suite covers every new or changed tool against a stub `gh` and a local Git remote. The cases include a branch name that does not match the versions, a test job that failed, was cancelled or cannot be read, a `main` or a branch that moves before the push, a rebuild with other hashes, a rerun after each step that follows the tag, each row of the live check table and each probe result.
 - `tools/Install-Canonical.ps1` refuses a slot that holds another release.
 - The records of v1-1 and v3-1 still read correctly.
 - The first real release goes through the workflow and ends with a passing `live_check` on `main`. Only that release can show that GitHub accepts the approval, the deploy key and the tag rules, so the author follows it closely.
