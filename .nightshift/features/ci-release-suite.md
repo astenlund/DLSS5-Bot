@@ -2,7 +2,7 @@
 
 Run the release suite's full checks in a GitHub Actions workflow, and let the same workflow tag, publish and check the release. The full checks are the steps of `tools/Invoke-PostReviewChecks.ps1`, which step 5 of the release procedure in `AGENTS.md` lists. A release then no longer waits for a local run on the author's machine, and the publication depends on a passing run for the exact reviewed bytes. User idea, 2026-11-20. The user widened it on 2026-12-26 from the full checks to the whole release, after Pluri-Bot had built a workflow of this kind. The [Release workflow record](https://github.com/astenlund/Pluri-Bot/blob/main/.nightshift/features/release-workflow.md) in Pluri-Bot gives the reasons for that design.
 
-The spec is `.claude/specs/2026-12-26-release-workflow-design.md`. Its section "Choices to confirm" lists what the user has not yet agreed to.
+The spec is `.claude/specs/2026-12-26-release-workflow-design.md`. Its section "Added choices" lists what the spec adds to the points below, which the user accepted on 2026-12-26.
 
 ## Agreed direction
 

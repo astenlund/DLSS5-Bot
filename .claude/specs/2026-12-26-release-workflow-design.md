@@ -2,7 +2,7 @@
 
 This spec describes a GitHub Actions workflow that tests, tags, publishes and checks a DLSS5-Bot release. It is the design for the feature "Release suite in CI" in `.nightshift/FEATURES.md`. The workflow replaces most of the release procedure in `AGENTS.md` that the author runs by hand today.
 
-The user agreed to the direction on 2026-12-26. The section "Choices to confirm" lists what this spec adds to that direction. The build waits until Pluri-Bot has published engine v4 through its own release workflow, on which this design is modeled.
+The user agreed to the direction and to the choices that this spec adds on 2026-12-26. The section "Added choices" lists those choices. The build waits until Pluri-Bot has published engine v4 through its own release workflow, on which this design is modeled.
 
 ## Goals
 
@@ -130,11 +130,11 @@ The tag rules also cover `v1-1` and `v3-1`. The quick win "Expunge machine-local
 - The check of the author's canonical slot in `tools/Verify-Candidate.ps1`.
 - The steps of the release procedure in `AGENTS.md` that the workflow takes over. The new procedure also describes recovery and the GitHub settings.
 
-The readback's anonymous read of the latest release goes to the run's log and its artifact, and no longer to a file on the author's machine. The backlog entry "Lag of the latest release after publication" names that file as its evidence, so the change that builds the workflow also updates the entry. If the user accepts the live check table above, the entry's question about a rerun is answered, and only the question whether a lag happens is left.
+The readback's anonymous read of the latest release goes to the run's log and its artifact, and no longer to a file on the author's machine. The backlog entry "Lag of the latest release after publication" names that file as its evidence, so the change that builds the workflow also updates the entry. The live check table above answers the question about a rerun in that entry, so only the question whether a lag happens is left.
 
-## Choices to confirm
+## Added choices
 
-The user has not yet agreed to these points, which this spec adds:
+This spec added these points to the agreed direction, and the user accepted them on 2026-12-26:
 
 1. The live check tries again when GitHub still names the previous release. This settles a question that the backlog had left waiting for evidence.
 2. A `not-run` result carries over to the next release until the probe has run.
