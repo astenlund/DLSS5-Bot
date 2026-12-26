@@ -232,7 +232,11 @@ try {
     Invoke-Case 'a change of the package or of any code folder reruns everything' {
         Assert-Succeeded (Invoke-Full)
         $changes = [ordered]@{ 'the package' = { [IO.File]::WriteAllText((Join-Path $root 'baseline.cmd'), 'other bytes') } }
-        foreach ($file in $codeFiles) { $changes["a change of $file"] = { [IO.File]::AppendAllText((Join-Path $repository $file), 'x') }.GetNewClosure() }
+        foreach ($file in $codeFiles) {
+            # A closure keeps the variables of this block only, so the path is made here. The script's own variables are out of its reach when another script or command calls this one.
+            $path = Join-Path $repository $file
+            $changes["a change of $file"] = { [IO.File]::AppendAllText($path, 'x') }.GetNewClosure()
+        }
         $changes['an added file'] = { [IO.File]::WriteAllText((Join-Path $repository 'tools/added.ps1'), '1') }
         $changes['a renamed file'] = { [IO.File]::Move((Join-Path $repository 'tools/added.ps1'), (Join-Path $repository 'tools/renamed.ps1')) }
         $changes['a removed file'] = { [IO.File]::Delete((Join-Path $repository 'tools/renamed.ps1')) }
