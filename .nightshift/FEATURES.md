@@ -95,6 +95,7 @@ A feature's readback or spec covers every carried fix, its acceptance covers eve
 Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that runs the full checks on a hosted runner, publishes the release and runs the live check. The author no longer waits for a local run, and the author's machine gets the release through the engine's own update.
 
 **Requires:** none.
+**External:** engine v4 published through Pluri-Bot's release workflow with a passing readback.
 
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
