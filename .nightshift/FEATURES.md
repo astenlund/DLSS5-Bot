@@ -92,7 +92,7 @@ A feature's readback or spec covers every carried fix, its acceptance covers eve
 
 ### [Release suite in CI](features/ci-release-suite.md)
 
-Run the full post-review pass as a CI job on the reviewed commit, so the publication gate cites a green run instead of a local run the author waits through.
+Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that runs the full checks on a hosted runner, publishes the release and runs the live check. The author no longer waits for a local run, and the author's machine gets the release through the engine's own update.
 
 **Requires:** none.
 
