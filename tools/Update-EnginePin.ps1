@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
     # A folder already holding the release's engine.cmd and engine.cmd.sha256, as a download writes them, with -Commit naming the tag's commit:
-    # checks and pins those files without calling the network.
+    # checks and pins those files without calling the network, so it cannot tell whether Pluri-Bot has superseded the engine.
     [string]$FromDirectory = '',
     [string]$Commit = '',
     # The repository whose mission the check assembles and whose engine/ the pin is written to; the suite points it at a scratch copy.
@@ -9,12 +9,14 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$repository = 'astenlund/Pluri-Bot'
+. (Join-Path $PSScriptRoot 'Release-Common.ps1')
+$repository = $script:Dlss5EngineRepository
 
 # Pins the engine of a published Pluri-Bot release: downloads its engine file and the SHA-256 the release publishes for it, requires them
 # to match, the file to be an engine form and a package the engine assembles from it to carry the file's SHA-256 as its engine hash, reads
 # the engine version from it and the commit from the tag, and rewrites the vendored engine and its pin together, so an engine update is
-# one reviewable commit. Nothing is written until every check has passed.
+# one reviewable commit. It also refuses a downloaded engine that Pluri-Bot has superseded, as the release's record on Pluri-Bot's main
+# shows, or whose record cannot be read. Nothing is written until every check has passed.
 $root = [IO.Path]::GetFullPath($Root)
 # Pluri-Bot tags its engine releases v<engine>. The imported legacy-v67 engine has no assembly of its own, so it cannot be pinned again.
 if ($Tag -cnotmatch '^v[1-9][0-9]*$') { throw "Not a Pluri-Bot engine release tag: $Tag" }
@@ -30,6 +32,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Downloading release $Tag of $repository failed." }
         $Commit = (& gh api "repos/$repository/commits/$Tag" --jq '.sha' | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $Commit -cnotmatch '^[0-9a-f]{40}$') { throw "The commit of tag $Tag could not be read." }
+        # The record at the tag never changes, so only the one on main can show that the engine was superseded later.
+        $record = ConvertFrom-Dlss5RecordContent (Get-Dlss5EngineRecordContent $Tag)
+        if ($null -eq $record) { throw "The release record of $Tag on main of $repository could not be read, so whether the engine is superseded is unknown." }
+        $superseded = Get-Dlss5RecordField $record 'superseded'
+        if ($null -ne $superseded) { throw "Engine release $Tag is superseded and cannot be pinned: $superseded" }
     }
     $engine = Join-Path $work 'engine.cmd'
     $published = (([IO.File]::ReadAllText((Join-Path $work 'engine.cmd.sha256'))).Trim() -split '\s+')[0].ToLowerInvariant()

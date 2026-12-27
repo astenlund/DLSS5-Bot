@@ -369,21 +369,35 @@ function Invoke-Dlss5GitHubJson {
     return ,@(foreach ($page in $value) { foreach ($item in $page) { $item } })
 }
 
+function Get-Dlss5EngineRecordContent {
+    param([Parameter(Mandatory)][string]$Tag)
+
+    # The contents API response for a Pluri-Bot release's record on main, or null when the read fails.
+    return Invoke-Dlss5GitHubJson ('repos/' + $script:Dlss5EngineRepository + '/contents/records/releases/' + $Tag + '.json?ref=main')
+}
+
+function ConvertFrom-Dlss5RecordContent {
+    param([AllowNull()]$Content)
+
+    # The record that a contents API response holds, or null when it cannot be read.
+    if ($null -eq $Content) { return $null }
+    try { $record = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string](Get-Dlss5RecordField $Content 'content')).Replace("`n", ''))) | ConvertFrom-Json -DateKind String }
+    catch {
+        # A response that is not base64 or holds no JSON is a record that cannot be read.
+        return $null
+    }
+
+    return $(if ($record -is [pscustomobject]) { $record } else { $null })
+}
+
 function ConvertFrom-Dlss5EngineRecord {
     param([Parameter(Mandatory)][string]$Tag, [AllowNull()]$Content)
 
     # One published new-line Pluri-Bot release as the publication checks read it, from the contents API response for its record on main. A
     # record that cannot be read has no known engine hash, so no check can rely on it. A record is filled in as its release goes on, so a
     # field it does not hold yet reads as unknown rather than failing strict mode.
-    $unknown = [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $null }
-    if ($null -eq $Content) { return $unknown }
-    try { $record = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string](Get-Dlss5RecordField $Content 'content')).Replace("`n", ''))) | ConvertFrom-Json -DateKind String }
-    catch {
-        # A response that is not base64 or holds no JSON is a record that cannot be read.
-        return $unknown
-    }
-    if ($record -isnot [pscustomobject]) { return $unknown }
-    $sha256 = Get-Dlss5RecordField $record 'engine_sha256'
+    $record = ConvertFrom-Dlss5RecordContent $Content
+    $sha256 = if ($null -eq $record) { $null } else { Get-Dlss5RecordField $record 'engine_sha256' }
 
     return [pscustomobject]@{ tag = $Tag; draft = $false; engine_sha256 = $(if ($null -eq $sha256) { $null } else { [string]$sha256 }) }
 }
@@ -405,7 +419,7 @@ function Read-Dlss5EngineReleases {
     $result = [Collections.Generic.List[object]]::new()
     foreach ($release in $listing) {
         if ($release.draft -or $null -eq (ConvertFrom-Dlss5EngineTag $release.tag)) { $result.Add([pscustomobject]@{ tag = $release.tag; draft = $release.draft; engine_sha256 = $null }); continue }
-        $result.Add((ConvertFrom-Dlss5EngineRecord -Tag $release.tag -Content (Invoke-Dlss5GitHubJson ('repos/' + $script:Dlss5EngineRepository + '/contents/records/releases/' + $release.tag + '.json?ref=main'))))
+        $result.Add((ConvertFrom-Dlss5EngineRecord -Tag $release.tag -Content (Get-Dlss5EngineRecordContent $release.tag)))
     }
 
     return ,$result.ToArray()

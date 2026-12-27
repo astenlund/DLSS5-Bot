@@ -1,8 +1,8 @@
 # Loaded by the release suite: the release record, the publication checks the release and publish workflows run, the draft step, the publish
 # step and the readback as the tools run them, the install of a published release as this machine's canonical copy, the prompt parity tools
-# that verification runs, and the update of the harness pin. No case reads GitHub, because the publication checks run on fixtures of the
-# release listings and the tool cases run against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the readback's anonymous
-# read sent to a local endpoint.
+# that verification runs, and the updates of the engine and harness pins. No case reads GitHub, because the publication checks run on
+# fixtures of the release listings and the tool cases run against tests/Stub-DLSS5Gh.ps1, a stub gh that answers from a plan, with the
+# readback's anonymous read sent to a local endpoint.
 . (Join-Path $PSScriptRoot '..\tools\Release-Common.ps1')
 
 function New-Dlss5PublicationCandidate {
@@ -419,6 +419,7 @@ Invoke-PluriBotCase 'publication reads a Pluri-Bot release record that is unread
         'content that is not a record' = @([pscustomobject]@{ content = 'not base64' }, $null)
         'a record without its engine hash' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; outcomes = [ordered]@{ review = 'pass' } })), $null)
         'a complete record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'pass' } })), ('e' * 64))
+        'a superseded record' = @((& $content ([ordered]@{ schema = 1; tag = 'v1'; engine_version = 1; engine_sha256 = ('e' * 64); outcomes = [ordered]@{ readback = 'pass' }; superseded = 'v2 fixes a defect' })), ('e' * 64))
     }
     foreach ($name in $rows.Keys) {
         $row = $rows[$name]
@@ -1117,4 +1118,60 @@ Invoke-PluriBotCase 'publication harness pin update takes only a commit on Pluri
         $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($harness))
         Assert-PluriBotEqual ([IO.File]::ReadAllText($pinPath)) "{`r`n  `"pluri_bot_commit`": `"$commit`",`r`n  `"harness_sha256`": `"$sha256`"`r`n}`r`n" 'The pin does not name the commit and the harness it wrote.'
     }
+}
+
+Invoke-PluriBotCase 'publication engine pin update refuses a superseded or unreadable release record on Pluri-Bot''s main, and pins any other engine' {
+    # The stub serves the candidate's own engine form as the release, so every check but the one of the release record passes.
+    $form = ConvertTo-PluriBotEngineFormBytes $script:CandidateBytes
+    $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($form))
+    $fixture = New-Dlss5ReleaseToolsFixture -Name 'publication-engine-pin' -Package $script:PackageUtf8.GetBytes("engine pin package`r`n")
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\mission-dlss5') -Destination $fixture.Root -Recurse
+    $download = Join-Path $fixture.Root 'download'
+    $null = New-Item -ItemType Directory -Force $download
+    $files = [ordered]@{ 'engine.cmd' = (Join-Path $download 'engine.cmd'); 'engine.cmd.sha256' = (Join-Path $download 'engine.cmd.sha256') }
+    [IO.File]::WriteAllBytes($files['engine.cmd'], $form)
+    [IO.File]::WriteAllText($files['engine.cmd.sha256'], $sha256 + "  engine.cmd`n")
+    $tag = 'v' + $script:CandidateVersion
+    $commit = 'a' * 40
+    $release = @(@{ match = "^release download $tag "; files = $files }, @{ match = "^api repos/astenlund/Pluri-Bot/commits/$tag "; stdout = $commit })
+    $record = "^api repos/astenlund/Pluri-Bot/contents/records/releases/$tag[.]json[?]ref=main$"
+    $answer = {
+        param([hashtable]$Fields)
+        $text = ConvertTo-Json -InputObject (@{ schema = 1; tag = $tag; engine_sha256 = $sha256 } + $Fields)
+
+        return @{ match = $record; stdout = (ConvertTo-Json -InputObject @{ content = [Convert]::ToBase64String($script:PackageUtf8.GetBytes($text), [Base64FormattingOptions]::InsertLineBreaks) }) }
+    }
+    $enginePath = Join-Path $fixture.Root 'engine\engine.cmd'
+    $pinPath = Join-Path $fixture.Root 'engine\pin.json'
+    $reset = { [IO.File]::WriteAllText($enginePath, "old engine`r`n"); [IO.File]::WriteAllText($pinPath, "{}`r`n") }
+    $assertPinned = {
+        param([string]$Name, $Result)
+        Assert-PluriBotEqual $Result.ExitCode 0 "The pin update refused $Name`: $($Result.Text)"
+        Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($enginePath)) -Right $form) "The pin update did not write the engine of $Name."
+        $pin = [IO.File]::ReadAllText($pinPath) | ConvertFrom-Json
+        Assert-PluriBotTrue ($pin.pluri_bot_tag -ceq $tag -and $pin.pluri_bot_commit -ceq $commit -and $pin.engine_sha256 -ceq $sha256) "The pin does not name the engine of $Name`: $($pin | ConvertTo-Json -Compress)"
+    }
+    $unreadable = "The release record of $tag on main of astenlund/Pluri-Bot could not be read, so whether the engine is superseded is unknown."
+    # Each row: its name, the stub's answer for the record and the reason the tool gives.
+    $rows = @(
+        , @('a superseded engine', (& $answer @{ superseded = 'v9 fixes a defect' }), "Engine release $tag is superseded and cannot be pinned: v9 fixes a defect")
+        , @('a record that cannot be fetched', @{ match = $record; exit = 1 }, $unreadable)
+        , @('a record that cannot be decoded', @{ match = $record; stdout = '{"content":"not base64"}' }, $unreadable)
+    )
+    foreach ($row in $rows) {
+        $null = & $reset
+        $refused = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Update-EnginePin.ps1' -Arguments @('-Tag', $tag) -Rules ($release + $row[1])
+        Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains($row[2])) "The pin update did not refuse $($row[0]) for its reason: $($refused.Text)"
+        Assert-PluriBotTrue ([IO.File]::ReadAllText($enginePath) -ceq "old engine`r`n" -and [IO.File]::ReadAllText($pinPath) -ceq "{}`r`n") "The pin update refused $($row[0]) but changed the engine or its pin."
+    }
+    $accepted = [ordered]@{ 'a record whose superseded is null' = @{ superseded = $null }; 'a record without superseded' = @{} }
+    foreach ($name in $accepted.Keys) {
+        $null = & $reset
+        & $assertPinned $name (Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Update-EnginePin.ps1' -Arguments @('-Tag', $tag) -Rules ($release + (& $answer $accepted[$name])))
+    }
+    # Files from a folder are pinned without the network, so without the check. The stub logs every call, also one it has no rule for.
+    $null = & $reset
+    $local = Invoke-Dlss5ReleaseTool -Fixture $fixture -Tool 'Update-EnginePin.ps1' -Arguments @('-Tag', $tag, '-FromDirectory', $download, '-Commit', $commit) -Rules @()
+    & $assertPinned 'files from a folder' $local
+    Assert-PluriBotEqual @($local.Calls).Count 0 "The pin update of files from a folder called gh: $($local.Calls -join '; ')"
 }
