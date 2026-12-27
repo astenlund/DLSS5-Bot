@@ -2,7 +2,7 @@
 
 Release DLSS5-Bot through a GitHub Actions workflow that tests, tags, publishes and checks the package, so that a release no longer waits for a local run on the author's machine. Pluri-Bot holds the workflow and its tools, and this repository only calls them. User idea, 2026-11-20. The user widened it on 2026-12-26 from the full checks to the whole release.
 
-The spec is `.claude/specs/2026-12-27-shared-release-design.md`. It is a draft, and its section "Choices to accept" lists what the user has not decided yet.
+The spec is `.claude/specs/2026-12-27-shared-release-design.md`. Its section "Accepted choices" lists what the user accepted on 2026-12-27.
 
 ## Agreed direction
 

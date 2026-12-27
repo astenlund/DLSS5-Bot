@@ -1,6 +1,6 @@
 # Shared release design
 
-Status: draft. The user agreed to the direction on 2026-12-27 and has not yet accepted the choices in the section "Choices to accept". Nobody builds this design before that.
+The user agreed to the direction and accepted the choices in the section "Accepted choices" on 2026-12-27.
 
 Pluri-Bot holds the tools and the workflow that release a mission. A mission repository, such as DLSS5-Bot, holds its mission and calls them. The purpose is to make a new mission simple to create and to maintain.
 
@@ -54,7 +54,7 @@ The tag marks the tested commit itself. The workflow adds no commit, so there is
 
 ## The checks
 
-| Check | Proposal | Reason |
+| Check | Decision | Reason |
 | --- | --- | --- |
 | The package's form, versions, mark and declared file name | Keep, shared | A wrong package can stop every copy from updating. |
 | The engine is the pinned engine of a published Pluri-Bot release | Keep, shared | It ties the release to an engine that Pluri-Bot has tested. |
@@ -113,9 +113,9 @@ The engine names `astenlund/DLSS5-Bot` as its only release repository, and it up
 
 Until step 2, today's release procedure stays in force.
 
-## Choices to accept
+## Accepted choices
 
-Some of these replace a decision that the user made for the earlier design.
+The user accepted these choices on 2026-12-27. Some of them replace a decision that the user made for the earlier design.
 
 1. The baseline suite and prompt parity are dropped.
 2. Mission repositories write no release records. This drops the rules for `superseded` and the rule that every earlier release must be finished before the next one gets its tag, which the user accepted on 2026-12-26 and 2026-12-27. Release runs still go one at a time, as the section "A release" says.
