@@ -92,9 +92,10 @@ A feature's readback or spec covers every carried fix, its acceptance covers eve
 
 ### [Release suite in CI](features/ci-release-suite.md)
 
-Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that runs the full checks on a hosted runner, publishes the release and runs the live check. The author no longer waits for a local run, and the author's machine gets the release through the engine's own update.
+Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release and runs the live check. Pluri-Bot holds the workflow and its tools for all missions, and this repository only calls them. The author no longer waits for a local run, and the author's machine gets the release through the engine's own update.
 
 **Requires:** none.
+**External:** the user's acceptance of the shared release design, a shared release workflow on Pluri-Bot's main branch.
 
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
