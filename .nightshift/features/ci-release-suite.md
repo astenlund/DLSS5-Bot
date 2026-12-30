@@ -1,6 +1,6 @@
 # Release suite in CI
 
-Release DLSS5-Bot through a GitHub Actions workflow that tests, tags, publishes and checks the package, so that a release no longer waits for a local run on the author's machine. Pluri-Bot holds the workflow and its tools, and this repository only calls them. User idea, 2026-11-20. The user widened it on 2026-12-26 from the full checks to the whole release.
+Release DLSS5-Bot through a GitHub Actions workflow that tests, tags, publishes and checks the package, so that a release no longer waits for the full suite to run on the author's machine. Pluri-Bot holds the workflow and its tools, and this repository only calls them. User idea, 2026-11-20. The user widened it on 2026-12-26 from the full checks to the whole release.
 
 The spec is `.claude/specs/2026-12-27-shared-release-design.md`. Its section "Accepted choices" lists what the user accepted on 2026-12-27.
 
@@ -12,6 +12,13 @@ The spec is `.claude/specs/2026-12-27-shared-release-design.md`. Its section "Ac
 - **The author's machine no longer installs the release as a step of the procedure.** The engine updates that machine like every other machine. The user agreed to this on 2026-12-26.
 - **The first release through the workflow adopts engine v5.** The user decided this on 2026-12-30, after Pluri-Bot had released v5, and it replaces the decision of 2026-12-27 to adopt v4. The author pins the engine with the shared tool `Update-EnginePin -Tag v5`. If the tool refuses v5 because Pluri-Bot has superseded it, the author asks the user which engine to use. The inbox report `2026-12-29-pluri-bot-released-engine-v5.md` announced the engine.
 - **The manual probes are dropped.** The user decided on 2026-12-30 that DLSS5-Bot drops the approval probe, the merge probe and the launch function comparison, as Pluri-Bot did on 2026-12-29. Pluri-Bot runs the account probe before each engine release. The spec's section "The checks" gives the reasons. The inbox report `2026-12-29-pluri-bot-dropped-manual-host-probes.md` raised the question.
+
+## State
+
+DLSS5-Bot has used the shared tools since the change of 2026-12-30, which also pinned engine v5. `AGENTS.md` describes the new release procedure. Two steps remain, and both wait for the user:
+
+- The user applies the GitHub settings, after deciding on the quick win "Expunge machine-local material from the Git history" and after any tag move that the user chooses there.
+- DLSS5-Bot releases v5-1 through the workflow. That run is the first in which the live check can pass on a GitHub-hosted runner, so the feature ships only when it has passed. On the author's machine, one game launch then has to stage the release, and a later launch has to install it, as the spec's section "Acceptance" asks.
 
 ## What Pluri-Bot delivered
 

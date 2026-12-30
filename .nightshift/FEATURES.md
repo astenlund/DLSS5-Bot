@@ -92,16 +92,10 @@ A feature's readback or spec covers every carried fix, its acceptance covers eve
 
 ### [Release suite in CI](features/ci-release-suite.md)
 
-Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release and runs the live check. Pluri-Bot holds the workflow and its tools for all missions, and this repository only calls them. The author no longer waits for a local run, and the author's machine gets the release through the engine's own update.
+Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release and runs the live check. Pluri-Bot holds the workflow and its tools, and this repository only calls them. The author no longer waits for a full local run of the suite, and the author's machine gets the release through the engine's own update.
 
 **Requires:** none.
-
-### [Lag of the latest release after publication](features/latest-release-lag.md)
-
-Find out whether GitHub's latest-release answer can still name the previous release right after a publication, and only then decide whether the live check should rerun instead of stopping the release.
-
-**Requires:** none.
-**External:** a recorded lag in a publish-run log or in anonymous-latest.jsonl, or readings from three more releases after v3-1.
+**External:** the GitHub settings for the release workflow that the user applies, the user's go-ahead for the release v5-1.
 
 ## Game safety
 

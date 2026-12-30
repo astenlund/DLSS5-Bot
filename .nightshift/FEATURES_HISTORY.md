@@ -23,3 +23,7 @@ Shipped on 2026-12-24 in commits 95fa7dbd24b9e40eb602d3fed2746f70dad73cf8 (the v
 ### [Full candidate suite in every release](features/full-candidate-run.md)
 
 Shipped on 2026-12-25 in commits 293a09abfc3ef0d818a1ee58d0fdc4b0f84574c0 (the suite and the release tools) and ee1da4a944595834ff4eb4ed570e9d5687cc2ff5 (`AGENTS.md` and `records/releases/README.md`). In every release, `tools/Invoke-FullSuite.ps1` runs every case against the candidate and against the baseline. It replaces `tools/Invoke-BaselineSuite.ps1` and `tools/Invoke-CandidateSuite.ps1`, and with them the targeted selection, the rotating sample and the results that one release carried to the next. A rerun for the same release adopts the cases that already passed when the package and the code are unchanged. New release records have no `suite_selection`, and the tools ignore the field in the record of v3-1. This feature replaces the targeted candidate suite of [Lighter post-review gate](features/lighter-post-review-gate.md).
+
+### [Lag of the latest release after publication](features/latest-release-lag.md)
+
+Retired on 2026-12-30, not shipped. Nobody confirmed that GitHub's latest-release answer can lag after a publication, and the question no longer needs an answer: the live check of Pluri-Bot's shared release workflow tries again for a limited time when it still sees the previous release. The change that moved this repository to the shared tools retired the entry, as the shared release design planned.
