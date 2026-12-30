@@ -1,6 +1,6 @@
 # Shared release design
 
-The user agreed to the direction and accepted the choices in the section "Accepted choices" on 2026-12-27.
+The user agreed to the direction and accepted the choices in the section "Accepted choices" on 2026-12-27. On 2026-12-30, the user changed two points: only the account probe remains of the three probes and the launch comparison, and engine v5 instead of v4 is the first release through the workflow.
 
 Pluri-Bot holds the tools and the workflow that release a mission. A mission repository, such as DLSS5-Bot, holds its mission and calls them. The purpose is to make a new mission simple to create and to maintain.
 
@@ -48,7 +48,7 @@ Things can change between the tests and the later steps, so the release job chec
 - **The candidate is still wanted.** Right before it pushes the tag, the job checks that the candidate branch still names the tested commit. If the author has pushed a fix to the branch in the meantime, the job stops before the tag. Once the tag exists, a fix needs a higher version.
 - **The tests still apply.** The version check and the interop cases of the next section compare the candidate with the latest release. Right before it pushes the tag and again right before it publishes, the job checks that the latest release is still the one that the tests used. If it is not, the job stops, and the user reruns all jobs. When a newer version has been published, the tests of the older one then fail.
 
-**One run at a time.** The workflow uses a GitHub concurrency group, so a run waits until an earlier run in the same repository has ended. Two releases can therefore not publish at the same moment. When the author replaces a candidate whose approval is still open, the user rejects that approval, so that the new run can start. GitHub's documentation does not say whether a run that waits for an approval holds back the next one, so the build tests this. If it does not, the build needs another way to keep this rule.
+**One run at a time.** The workflow uses a GitHub concurrency group, so a run waits until an earlier run in the same repository has ended. Two releases can therefore not publish at the same moment. When the author replaces a candidate whose approval is still open, the user rejects that approval, so that the new run can start. GitHub's documentation does not say whether a run that waits for an approval holds back the next one, but Pluri-Bot's trials on 2026-12-29 and 2026-12-30 showed that it does. The workflow file sets `queue: max`, because GitHub otherwise keeps only one waiting run and cancels the others.
 
 The tag marks the tested commit itself. The workflow adds no commit, so there is no difference between the tested commit and the tagged one to explain or check.
 
@@ -65,7 +65,8 @@ The tag marks the tested commit itself. The workflow adds no commit, so there is
 | The separate readback | Drop | The live check passes only when the latest release holds the candidate's bytes. |
 | The baseline suite and the list of changed cases | Drop | It shows that a changed case fails against the previous release. The author can show that once, when writing the case. |
 | Prompt parity and the recorded prompt changes | Drop | The reviewer sees a mission change in the diff. |
-| The launch comparison, and the account, approval and merge probes | Move to Pluri-Bot's engine release | They test engine code, so one result per engine serves every mission. |
+| The account probe | Move to Pluri-Bot's engine release | It tests engine code, so one result per engine serves every mission. |
+| The launch comparison, and the approval and merge probes | Drop | Both probes need the user at a console, and no recorded run before a release found a problem. The comparison served mainly to avoid repeating them. |
 | The installation on the author's machine | Drop | The engine updates that machine like any other. |
 | The check of the author's own knowledge file | Drop | One machine's file says nothing about a release. |
 
@@ -75,6 +76,8 @@ Two of the checks need an earlier release:
 - **A published release whose own updater is broken** would fail the interop cases of every later release, its own fix included. The mission's workflow file can therefore name another published release for the interop cases. That line is part of the reviewed change, and the author removes it after the fix is released.
 
 Dropping prompt parity has a cost: when a new engine changes the text that it generates around a mission, no check in the mission repository reports it. Pluri-Bot's review of the engine has to find it.
+
+Dropping the approval and merge probes has a cost too: no release step shows any longer that the real hosts accept the engine's launch arguments and can complete a merge. Pluri-Bot's release procedure therefore asks whoever changes a launch argument to start the real program with the changed arguments.
 
 ## No release record
 
@@ -106,10 +109,10 @@ The engine names `astenlund/DLSS5-Bot` as its only release repository, and it up
 
 ## Order of work
 
-1. Pluri-Bot adds the shared tools, the shared workflow and their tests, and moves the probes into its engine release.
+1. Pluri-Bot adds the shared tools, the shared workflow and their tests, and moves the account probe into its engine release. This step is done. The commit to call is `4cad86dac0664e0bc34818bcd30fa20f896a1384`.
 2. DLSS5-Bot replaces its tools with the two short files, removes the cases that test those tools and shortens the release procedure in `AGENTS.md`. The same change retires the backlog entry "Lag of the latest release after publication", because the live check then tries again when it still sees the previous release.
 3. The user applies the GitHub settings. The tag rules also cover `v1-1` and `v3-1`, so the user decides about the quick win "Expunge machine-local material from the Git history" first.
-4. DLSS5-Bot releases engine v4 as the first release through the workflow. Pluri-Bot published v4 before it ran the probes for each engine, so v4 needs them once before that release. Accepted choice 3 applies here too, so a probe that could not run does not hold the release back.
+4. DLSS5-Bot releases engine v5 as the first release through the workflow. Engine v4 gets no DLSS5-Bot release of its own, and v5 contains its changes. All three probes passed on v5 on 2026-12-29.
 
 Until step 2, today's release procedure stays in force.
 
@@ -119,7 +122,7 @@ The user accepted these choices on 2026-12-27. Some of them replace a decision t
 
 1. The baseline suite and prompt parity are dropped.
 2. Mission repositories write no release records. This drops the rules for `superseded` and the rule that every earlier release must be finished before the next one gets its tag, which the user accepted on 2026-12-26 and 2026-12-27. Release runs still go one at a time, as the section "A release" says.
-3. The probes move to Pluri-Bot. The user's decisions about them move along: a failed probe blocks, and a probe that could not run does not block but is due again at the next engine release.
+3. The account probe moves to Pluri-Bot. The user's decisions about it move along: a failed probe blocks, and a probe that could not run does not block but is due again at the next engine release. The approval and merge probes and the launch comparison were part of this choice until the user dropped them, in Pluri-Bot on 2026-12-29 and in DLSS5-Bot on 2026-12-30.
 4. The check of the author's knowledge file is dropped instead of moving into `tools/Validate-Notes.ps1`.
 5. The test harness is fetched from Pluri-Bot instead of vendored.
 
