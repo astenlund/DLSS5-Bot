@@ -1,32 +1,29 @@
-name: Release draft
+name: Release
 
-# A pushed release tag builds the package from the tagged commit with the pinned engine, runs the publication checks and creates the
-# release as a draft. Publishing it is a separate step the author approves (publish.yml).
+# A pushed branch r/v<engine>-<mission> is tested and, once the owner of this repository approves it in the environment release on GitHub,
+# released. The work is in Pluri-Bot's workflow. The commit hash below also decides which version of Pluri-Bot's tools tools/Invoke-PluriBot.ps1 runs.
 on:
   push:
-    tags:
-      - 'v*-*'
+    branches:
+      - 'r/v[0-9]+-[0-9]+'
 
 permissions:
+  actions: read
   contents: write
 
+# Releases run one at a time. A run waits while an earlier one waits for its approval. Without queue: max, a third candidate would cancel
+# the waiting run of the second.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
-  draft:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the package from the pinned engine
-        shell: pwsh
-        run: ./tools/Build-Package.ps1
-      - name: Run the publication checks
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: ./tools/Test-Publication.ps1 -Tag $env:RELEASE_TAG
-      - name: Create the draft release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: ./tools/New-DraftRelease.ps1 -Tag $env:RELEASE_TAG
+  release:
+    uses: astenlund/Pluri-Bot/.github/workflows/mission-release.yml@4cad86dac0664e0bc34818bcd30fa20f896a1384
+    # Only when the updater of the latest release is broken: the published release that the interop cases update instead. Remove these
+    # lines again after the release that fixes the updater.
+    # with:
+    #   interop_release: v5-1
+    secrets:
+      RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}

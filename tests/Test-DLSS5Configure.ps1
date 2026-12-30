@@ -1,4 +1,4 @@
-# Loaded by the release suite: the case about the DLSS mission's approval mode, target and seed.
+# The case about the DLSS mission's approval mode, target and seed.
 Invoke-PluriBotCase 'configure release missions declare their approval mode and target' {
     $project = $script:CandidateIdentity.Project
     Assert-PluriBotEqual $project.ApprovalMode 'default' 'The DLSS mission does not ship approval mode default.'

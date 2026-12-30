@@ -1,4 +1,4 @@
-# Loaded by the release suite: the cases about the memory stores that the DLSS mission declares and the placeholders its template names.
+# The cases about the memory stores that the DLSS mission declares and the placeholders its template names.
 Invoke-PluriBotCase 'mission stores the DLSS mission declares its three stores and its display check' {
     Assert-PluriBotEqual (@($script:CandidateIdentity.Project.Stores.Keys) -join ',') 'target,machine,knowledge' 'The published DLSS mission does not declare its stores explicitly.'
     Assert-PluriBotEqual ((@($script:CandidateIdentity.Project.PostRunChecks)) -join ',') 'display-targets' 'The published DLSS mission does not declare its check explicitly.'
