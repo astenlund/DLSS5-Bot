@@ -43,10 +43,11 @@ The workflow then runs these jobs in the mission repository:
 - **Test.** It builds the package, runs the checks in the next section and keeps the tested package as an artifact. It has no access to the deploy key.
 - **Release.** It starts after the approval and waits for the test job of the current run attempt. A result that GitHub carries over into that attempt counts. It checks the settings again and takes the tested package from the artifact. It pushes the candidate commit to `main` and as the tag in one atomic push, publishes the package, runs the live check and deletes the candidate branch if it still names the tested commit.
 
-Things can change between the tests and the later steps, so the release job checks two facts again:
+Things can change between the tests and the later steps, so the release job checks three facts again:
 
 - **The candidate is still wanted.** Right before it pushes the tag, the job checks that the candidate branch still names the tested commit. If the author has pushed a fix to the branch in the meantime, the job stops before the tag. Once the tag exists, a fix needs a higher version.
 - **The tests still apply.** The version check and the interop cases of the next section compare the candidate with the latest release. Right before it pushes the tag and again right before it publishes, the job checks that the latest release is still the one that the tests used. If it is not, the job stops, and the user reruns all jobs. When a newer version has been published, the tests of the older one then fail.
+- **Pluri-Bot has not given up the engine.** The job checks this right before it pushes the tag and again right before it publishes. If Pluri-Bot has given up the engine, the job stops, and a rerun does not help, because the release then needs another engine.
 
 **One run at a time.** The workflow uses a GitHub concurrency group, so a run waits until an earlier run in the same repository has ended. Two releases can therefore not publish at the same moment. When the author replaces a candidate whose approval is still open, the user rejects that approval, so that the new run can start. GitHub's documentation does not say whether a run that waits for an approval holds back the next one, but Pluri-Bot's trials on 2026-12-29 and 2026-12-30 showed that it does. The workflow file sets `queue: max`, because GitHub otherwise keeps only one waiting run and cancels the others.
 
@@ -57,7 +58,7 @@ The tag marks the tested commit itself. The workflow adds no commit, so there is
 | Check | Decision | Reason |
 | --- | --- | --- |
 | The package's form, versions, mark and declared file name | Keep, shared | A wrong package can stop every copy from updating. |
-| The engine is the pinned engine of a published Pluri-Bot release | Keep, shared | It ties the release to an engine that Pluri-Bot has tested. |
+| The engine is the pinned engine of a published Pluri-Bot release that Pluri-Bot has not given up | Keep, shared | It ties the release to an engine that Pluri-Bot has tested. |
 | The version is higher than the latest release, and an unchanged mission version has an unchanged mission | Keep, shared | Copies update only when neither half of the version goes down and at least one goes up. The check reads the latest published package, so it needs no record. |
 | The mission's own cases | Keep, in the mission | Only the mission knows its rules. |
 | The interop cases, in which the latest release updates itself to the candidate | Keep, shared | A copy that cannot update cannot receive the fix either. The cases do not depend on the mission's content. |
@@ -87,10 +88,12 @@ Without records, the workflow also needs no rules for baselines, failed predeces
 
 ## When something goes wrong
 
-- **Before the tag exists**, nothing has been released. The user reruns the failed jobs, or the author fixes the candidate, gets the fix reviewed and pushes the branch again. GitHub reruns jobs only after a run has ended, so the user first rejects the approval if it is still open. If `main` has moved, GitHub refuses the push of the tag, and the author brings the candidate up to date first.
-- **After the tag exists**, the user reruns the failed jobs. The workflow accepts a tag that marks the same commit, and a draft or a release that holds the tested bytes, and it goes on from there. When an interrupted upload has left files out of the draft, it uploads the missing ones. It stops over a tag that marks another commit and over a file with other bytes. If that file is in a draft, the author deletes the draft and reruns the jobs. GitHub allows a rerun for only 30 days. After that, the author releases the change under a higher version.
-- **When the live check gets no usable answer or still sees the previous release**, it tries again for a limited time. Then the job fails, and the user can rerun it.
-- **When a published release is bad**, it stays published, and the author releases a fix under a higher version. A tag that was never published is left behind in the same way.
+The section "When a run fails" of Pluri-Bot's `docs/mission-repositories.md` holds the recovery steps, such as which jobs to rerun. They follow these rules:
+
+- **Before the tag exists**, nothing has been released, and the version is still free. The user can rerun jobs, or the author can fix the candidate, get the fix reviewed and push the branch again.
+- **After the tag exists and before the release is published**, a rerun can still finish the release. The workflow accepts a tag that marks the same commit and a draft that holds the tested bytes, and it goes on from there. It stops over a tag that marks another commit and over a file with other bytes. When no rerun can finish the release, the author gives the version up and releases the change under a higher one. The unused tag stays.
+- **After the release is published**, it stays published, and nobody replaces its files. When the release is bad, the author releases a fix under a higher version.
+- **When the live check gets no usable answer or still sees the previous release**, it tries again for a limited time, and then the job fails. The published release stays valid. The check can be made again as long as the release is still the latest one.
 
 ## What the trial showed
 
@@ -110,11 +113,9 @@ The engine names `astenlund/DLSS5-Bot` as its only release repository, and it up
 ## Order of work
 
 1. Pluri-Bot adds the shared tools, the shared workflow and their tests, and moves the account probe into its engine release. This step is done. The commit to call is `4cad86dac0664e0bc34818bcd30fa20f896a1384`.
-2. DLSS5-Bot replaces its tools with the two short files, removes the cases that test those tools and shortens the release procedure in `AGENTS.md`. The same change retires the backlog entry "Lag of the latest release after publication", because the live check then tries again when it still sees the previous release.
-3. The user applies the GitHub settings. The tag rules also cover `v1-1` and `v3-1`, so the user decides about the quick win "Expunge machine-local material from the Git history" first.
+2. DLSS5-Bot replaces its tools with the two short files, removes the cases that test those tools and shortens the release procedure in `AGENTS.md`. It also pins engine v5 and leaves the mission files unchanged. The same change retires the backlog entry "Lag of the latest release after publication", because the live check then tries again when it still sees the previous release. This step is done.
+3. The user applies the GitHub settings. The tag rules also cover `v1-1` and `v3-1`, so the user decides about the quick win "Expunge machine-local material from the Git history" first, and any tag move that the user chooses there is finished before the user applies the settings.
 4. DLSS5-Bot releases engine v5 as the first release through the workflow. Engine v4 gets no DLSS5-Bot release of its own, and v5 contains its changes. All three probes passed on v5 on 2026-12-29.
-
-Until step 2, today's release procedure stays in force.
 
 ## Accepted choices
 
@@ -130,4 +131,5 @@ The user accepted these choices on 2026-12-27. Some of them replace a decision t
 
 - The `tools/` folder of DLSS5-Bot holds only `Invoke-PluriBot.ps1`, and its workflow file only calls Pluri-Bot's workflow.
 - Pluri-Bot's suite covers the shared tools with a mission other than `dlss5` wherever the engine allows it.
+- The switch of DLSS5-Bot to the shared tools is accepted before any release. For that, the mission's cases pass on the author's machine through the shared suite, on a package with engine v5 and the unchanged mission. The interop cases, in which v3-1 updates itself to that package, pass in the same run.
 - The first DLSS5-Bot release through the workflow passes its live check. On the author's machine, one game launch then stages it and a later launch installs it.
