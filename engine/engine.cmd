@@ -14,20 +14,162 @@ set "PLURI_BOT_INPUT_%PLURI_BOT_INPUT_COUNT%=%~1"
 shift
 goto pluri_bot_collect_arguments
 :pluri_bot_arguments_ready
-rem PLURI_BOT_ENGINE_VERSION=3
-where pwsh.exe >nul 2>nul
-if errorlevel 1 exit /b 1
+rem PLURI_BOT_ENGINE_VERSION=5
+rem The next blocks hold no label and nothing jumps over them, because cmd can miss a label far ahead in a copy with bare LF line endings.
+rem Their last lines are indented, because every engine takes the first line that holds only a closing parenthesis as the end of the batch block.
+set "PLURI_BOT_REASON="
+set "PLURI_BOT_CAN_ASK="
+rem These searches cover only the folders on PATH, never the current folder, so a file beside the package cannot pose as either program.
+rem They stay outside delayed expansion, which would drop an exclamation mark from a path in a loop variable.
+for %%P in (pwsh.exe) do set "PLURI_BOT_PWSH=%%~$PATH:P"
+rem An internal mode and a payload dump never ask or pause. The mode is the first argument after any --host and --model with their values, as in
+rem the payload.
+setlocal EnableDelayedExpansion
+set "PLURI_BOT_MODE="
+set "PLURI_BOT_VALUE="
+for /l %%I in (1,1,!PLURI_BOT_INPUT_COUNT!) do if not defined PLURI_BOT_MODE (
+    set "PLURI_BOT_TOKEN=!PLURI_BOT_INPUT_%%I!"
+    set "PLURI_BOT_KIND=mode"
+    if defined PLURI_BOT_VALUE if not "!PLURI_BOT_TOKEN:~0,1!"=="-" set "PLURI_BOT_KIND=value"
+    if "!PLURI_BOT_TOKEN!"=="--host" set "PLURI_BOT_KIND=option"
+    if "!PLURI_BOT_TOKEN!"=="--model" set "PLURI_BOT_KIND=option"
+    set "PLURI_BOT_VALUE="
+    if "!PLURI_BOT_KIND!"=="option" set "PLURI_BOT_VALUE=1"
+    if "!PLURI_BOT_KIND!"=="mode" set "PLURI_BOT_MODE=!PLURI_BOT_TOKEN!."
+    )
+set "PLURI_BOT_SILENT="
+if "!PLURI_BOT_MODE:~0,11!"=="--internal-" set "PLURI_BOT_SILENT=1"
+if "!PLURI_BOT_MODE!"=="--dump-payload." set "PLURI_BOT_SILENT=1"
+for %%S in ("!PLURI_BOT_SILENT!") do endlocal & set "PLURI_BOT_SILENT=%%~S"
+if not defined PLURI_BOT_PWSH (
+    for %%W in (winget.exe) do set "PLURI_BOT_WINGET=%%~$PATH:W"
+    setlocal EnableDelayedExpansion
+    set "PLURI_BOT_POWERSHELL_DIR="
+    set "PLURI_BOT_PENDING="
+    rem Which folder ProgramFiles names on a 64-bit Windows depends on the console, so use the names of the 64-bit and the 32-bit folder that
+    rem hold in every console. A 32-bit Windows has only ProgramFiles. The quotes keep the parenthesis in the name from ending this block.
+    set "PLURI_BOT_NATIVE_PROGRAMS=!ProgramFiles!"
+    if defined ProgramW6432 set "PLURI_BOT_NATIVE_PROGRAMS=!ProgramW6432!"
+    set "PLURI_BOT_X86_PROGRAMS=!ProgramFiles!"
+    if not "!ProgramFiles(x86)!"=="" set "PLURI_BOT_X86_PROGRAMS=!ProgramFiles(x86)!"
+    rem A console keeps the PATH it started with, so look where WinGet and the older MSI installer put pwsh.exe.
+    if exist "!LOCALAPPDATA!\Microsoft\WindowsApps\pwsh.exe" (
+        set "PLURI_BOT_POWERSHELL_DIR=!LOCALAPPDATA!\Microsoft\WindowsApps"
+    ) else if exist "!PLURI_BOT_NATIVE_PROGRAMS!\PowerShell\7\pwsh.exe" (
+        set "PLURI_BOT_POWERSHELL_DIR=!PLURI_BOT_NATIVE_PROGRAMS!\PowerShell\7"
+    ) else if exist "!PLURI_BOT_X86_PROGRAMS!\PowerShell\7\pwsh.exe" set "PLURI_BOT_POWERSHELL_DIR=!PLURI_BOT_X86_PROGRAMS!\PowerShell\7"
+    if not defined PLURI_BOT_POWERSHELL_DIR (
+        if not defined PLURI_BOT_WINGET if exist "!LOCALAPPDATA!\Microsoft\WindowsApps\winget.exe" set "PLURI_BOT_WINGET=!LOCALAPPDATA!\Microsoft\WindowsApps\winget.exe"
+        rem timeout refuses redirected input, so it tells whether a person can answer.
+        if not defined PLURI_BOT_SILENT "!SystemRoot!\System32\timeout.exe" /t 0 /nobreak >nul 2>nul && set "PLURI_BOT_CAN_ASK=1"
+        >&2 echo This package runs in PowerShell 7, which was not found on this computer. Windows includes only an older version.
+        if not defined LOCALAPPDATA (
+            set "PLURI_BOT_REASON=LOCALAPPDATA is not set here, so an installation could not be recorded. Nothing was installed."
+        ) else if not defined PLURI_BOT_WINGET (
+            set "PLURI_BOT_REASON=WinGet, which could install it, was not found either."
+        ) else if not defined PLURI_BOT_CAN_ASK (
+            set "PLURI_BOT_REASON=Nobody can answer here, so nothing was installed."
+        ) else (
+            rem The question goes to the console itself, so that a person sees it also when the output goes to a file.
+            >con echo WinGet can install PowerShell 7 from Microsoft now. If you answer yes, you also accept the terms of WinGet's source and of PowerShell.
+            set "PLURI_BOT_ANSWER="
+            >con set /p "PLURI_BOT_ANSWER=Install PowerShell 7? Type yes or no: "
+            if /i not "!PLURI_BOT_ANSWER!"=="yes" if /i not "!PLURI_BOT_ANSWER!"=="y" set "PLURI_BOT_REASON=Nothing was installed."
+        )
+        if not defined PLURI_BOT_REASON (
+            rem A policy or a user can give another source the name winget, so the address has to be the one that Microsoft uses.
+            "!PLURI_BOT_WINGET!" source export --name winget 2>nul | "!SystemRoot!\System32\findstr.exe" /l /c:"\"Arg\":\"https://cdn.winget.microsoft.com/cache\"" >nul
+            if errorlevel 1 set "PLURI_BOT_REASON=WinGet did not confirm that its source named winget belongs to Microsoft. Nothing was installed."
+        )
+        if not defined PLURI_BOT_REASON (
+            rem WinGet would upgrade a PowerShell that is installed but was not found, and the record below would then claim it. So only
+            rem the code for "no package found" goes on. WinGet fails with negative codes, which "if errorlevel 1" does not see.
+            "!PLURI_BOT_WINGET!" list --id Microsoft.PowerShell --exact --source winget --accept-source-agreements >nul 2>nul
+            set "PLURI_BOT_NATIVE=!ERRORLEVEL!"
+            if "!PLURI_BOT_NATIVE!"=="0" (
+                set "PLURI_BOT_REASON=PowerShell is already installed, but its pwsh.exe was not found. Turn on its app execution alias in the Windows settings, or repair the installation. Nothing was installed."
+            ) else if not "!PLURI_BOT_NATIVE!"=="-1978335212" (
+                set "PLURI_BOT_REASON=WinGet could not check whether PowerShell is already installed. It ended with code !PLURI_BOT_NATIVE!. Nothing was installed."
+            )
+        )
+        if not defined PLURI_BOT_REASON (
+            rem The record is prepared first, so that a store that takes no record stops the launch before it installs anything. mkdir fails
+            rem for a folder that exists, so each launch prepares its record in a folder that no other launch writes to or deletes.
+            set "PLURI_BOT_RECORD=!LOCALAPPDATA!\Pluri-Bot\engine\installed-powershell.json"
+            if not exist "!LOCALAPPDATA!\Pluri-Bot\engine\" mkdir "!LOCALAPPDATA!\Pluri-Bot\engine" 2>nul
+            for /l %%N in (1,1,50) do if not defined PLURI_BOT_PENDING mkdir "!LOCALAPPDATA!\Pluri-Bot\engine\installed-powershell.%%N.tmp" 2>nul && set "PLURI_BOT_PENDING=!LOCALAPPDATA!\Pluri-Bot\engine\installed-powershell.%%N.tmp"
+            set "PLURI_BOT_REASON=The installation could not be recorded in !PLURI_BOT_RECORD!, so nothing was installed."
+            rem A console started with cmd /u would write UTF-16 here, so a cmd of its own writes the line.
+            if defined PLURI_BOT_PENDING (>"!PLURI_BOT_PENDING!\record.json" "!SystemRoot!\System32\cmd.exe" /d /a /c echo {"schema":1,"package":"Microsoft.PowerShell","source":"winget"}) 2>nul && set "PLURI_BOT_REASON="
+        )
+        if not defined PLURI_BOT_REASON (
+            rem Every WinGet call looks the source up by name again, so check it once more right before the installation.
+            "!PLURI_BOT_WINGET!" source export --name winget 2>nul | "!SystemRoot!\System32\findstr.exe" /l /c:"\"Arg\":\"https://cdn.winget.microsoft.com/cache\"" >nul
+            if errorlevel 1 set "PLURI_BOT_REASON=WinGet did not confirm that its source named winget belongs to Microsoft. Nothing was installed."
+        )
+        if not defined PLURI_BOT_REASON (
+            "!PLURI_BOT_WINGET!" install --id Microsoft.PowerShell --exact --source winget --no-upgrade --accept-source-agreements --accept-package-agreements
+            set "PLURI_BOT_NATIVE=!ERRORLEVEL!"
+            if not "!PLURI_BOT_NATIVE!"=="0" set "PLURI_BOT_REASON=WinGet could not install PowerShell 7. It ended with code !PLURI_BOT_NATIVE!."
+        )
+        if not defined PLURI_BOT_REASON (
+            rem The wrapper leaves the record and not the payload, so that a launch that stops later still leaves it for a clean-up.
+            move /y "!PLURI_BOT_PENDING!\record.json" "!PLURI_BOT_RECORD!" >nul 2>nul || >&2 echo PowerShell 7 was installed, but this could not be recorded in "!PLURI_BOT_RECORD!".
+            if exist "!LOCALAPPDATA!\Microsoft\WindowsApps\pwsh.exe" (
+                set "PLURI_BOT_POWERSHELL_DIR=!LOCALAPPDATA!\Microsoft\WindowsApps"
+            ) else if exist "!PLURI_BOT_NATIVE_PROGRAMS!\PowerShell\7\pwsh.exe" (
+                set "PLURI_BOT_POWERSHELL_DIR=!PLURI_BOT_NATIVE_PROGRAMS!\PowerShell\7"
+            ) else if exist "!PLURI_BOT_X86_PROGRAMS!\PowerShell\7\pwsh.exe" set "PLURI_BOT_POWERSHELL_DIR=!PLURI_BOT_X86_PROGRAMS!\PowerShell\7"
+            if not defined PLURI_BOT_POWERSHELL_DIR set "PLURI_BOT_REASON=PowerShell 7 was installed, but this window cannot find it. Start this package again in a new window."
+        )
+        if defined PLURI_BOT_PENDING (
+            del "!PLURI_BOT_PENDING!\record.json" 2>nul
+            rmdir "!PLURI_BOT_PENDING!" 2>nul
+        )
+    )
+    rem The loop carries the path that was found out of this setlocal unchanged, whatever characters it holds. PATH stays as it is, because
+    rem PowerShell 7 puts its own folder on the PATH of its process when it starts.
+    if not defined PLURI_BOT_REASON for /f "eol=| delims=" %%P in ("!PLURI_BOT_POWERSHELL_DIR!") do endlocal & set "PLURI_BOT_PWSH=%%P\pwsh.exe"
+    )
 set "PLURI_BOT_NONCE="
-for /f %%I in ('pwsh.exe -NoProfile -Command "[Guid]::NewGuid().ToString('N')"') do set "PLURI_BOT_NONCE=%%I"
-if not defined PLURI_BOT_NONCE exit /b 1
+set "PLURI_BOT_OLD="
+rem The outer quotes keep cmd from taking the quotes off the path. The doubled percent signs let that
+rem cmd put the path in, so that it is not parsed for further variables or carets. PowerShell compares its own version, because only it
+rem orders a preview before its release.
+if not defined PLURI_BOT_REASON for /f "tokens=1-3" %%I in ('^""%%PLURI_BOT_PWSH%%" -NoProfile -Command "[Guid]::NewGuid().ToString('N') + ' ' + $PSVersionTable.PSVersion + ' ' + ($PSVersionTable.PSVersion -lt '7.4.0')"^"') do (
+    set "PLURI_BOT_NONCE=%%I"
+    if "%%K"=="True" set "PLURI_BOT_OLD=%%J"
+    )
+if defined PLURI_BOT_OLD (
+    setlocal EnableDelayedExpansion
+    >&2 echo This package needs PowerShell 7.4 or later, but it found PowerShell !PLURI_BOT_OLD! here:
+    >&2 echo   !PLURI_BOT_PWSH!
+    set "PLURI_BOT_REASON=Update PowerShell, and then start this package again in a new window."
+    )
+if not defined PLURI_BOT_REASON if not defined PLURI_BOT_NONCE (
+    setlocal EnableDelayedExpansion
+    >&2 echo This package found PowerShell 7 here, but could not start it:
+    >&2 echo   !PLURI_BOT_PWSH!
+    set "PLURI_BOT_REASON=Repair or update PowerShell, and then start this package again in a new window."
+    )
+if defined PLURI_BOT_REASON (
+    setlocal EnableDelayedExpansion
+    if not defined PLURI_BOT_SILENT "!SystemRoot!\System32\timeout.exe" /t 0 /nobreak >nul 2>nul && set "PLURI_BOT_CAN_ASK=1"
+    >&2 echo !PLURI_BOT_REASON!
+    >&2 echo Microsoft describes how to install and update PowerShell 7 here:
+    >&2 echo   https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows
+    if defined PLURI_BOT_CAN_ASK >con pause
+    )
+rem cmd can lose the code of an exit inside nested blocks, so the refusal ends here.
+if defined PLURI_BOT_REASON exit /b 1
 set "PLURI_BOT_TMP_PS1=%TEMP%\pluri-bot-updater-%PLURI_BOT_NONCE%.ps1"
 set "PLURI_BOT_RECEIPT=%PLURI_BOT_TMP_PS1%.exit"
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABFAHIAcgBvAHIAQQBjAHQAaQBvAG4AUAByAGUAZgBlAHIAZQBuAGMAZQAgAD0AIAAnAFMAdABvAHAAJwANAAoAdAByAHkAIAB7AA0ACgAgACAAIAAgAGkAZgAgACgAVABlAHMAdAAtAFAAYQB0AGgAIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFIARQBDAEUASQBQAFQAKQAgAHsAIAB0AGgAcgBvAHcAIAAnAEMAbwBtAHAAbABlAHQAaQBvAG4AIAByAGUAYwBlAGkAcAB0ACAAcABhAHQAaAAgAGEAbAByAGUAYQBkAHkAIABlAHgAaQBzAHQAcwAuACcAIAB9AA0ACgAgACAAIAAgACQAYgB5AHQAZQBzACAAPQAgAFsASQBPAC4ARgBpAGwAZQBdADoAOgBSAGUAYQBkAEEAbABsAEIAeQB0AGUAcwAoACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFMARQBMAEYAKQANAAoAIAAgACAAIAAkAHQAZQB4AHQAIAA9ACAAWwBUAGUAeAB0AC4AVQBUAEYAOABFAG4AYwBvAGQAaQBuAGcAXQA6ADoAbgBlAHcAKAAkAGYAYQBsAHMAZQAsACAAJAB0AHIAdQBlACkALgBHAGUAdABTAHQAcgBpAG4AZwAoACQAYgB5AHQAZQBzACkADQAKACAAIAAgACAAJABiAGUAZwBpAG4AIAA9ACAAJwAjACMAIwAgAD0APQA9ACAAUABPAFcARQBSAFMASABFAEwATABfAFAAQQBZAEwATwBBAEQAXwAnACAAKwAgACcAQgBFAEcASQBOACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAGUAbgBkACAAPQAgACcAIwAjACMAIAA9AD0APQAgAFAATwBXAEUAUgBTAEgARQBMAEwAXwBQAEEAWQBMAE8AQQBEAF8AJwAgACsAIAAnAEUATgBEACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAHMAdABhAHIAdAAgAD0AIAAkAHQAZQB4AHQALgBJAG4AZABlAHgATwBmACgAJABiAGUAZwBpAG4ALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAJABzAHQAbwBwACAAPQAgACQAdABlAHgAdAAuAEwAYQBzAHQASQBuAGQAZQB4AE8AZgAoACQAZQBuAGQALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAaQBmACAAKAAkAHMAdABhAHIAdAAgAC0AbAB0ACAAMAAgAC0AbwByACAAJABzAHQAbwBwACAALQBsAGUAIAAkAHMAdABhAHIAdAApACAAewAgAHQAaAByAG8AdwAgACcARQBtAGIAZQBkAGQAZQBkACAAcABhAHkAbABvAGEAZAAgAG0AYQByAGsAZQByAHMAIABhAHIAZQAgAGkAbgB2AGEAbABpAGQALgAnACAAfQANAAoAIAAgACAAIAAkAHAAYQB5AGwAbwBhAGQAIAA9ACAAJAB0AGUAeAB0AC4AUwB1AGIAcwB0AHIAaQBuAGcAKAAkAHMAdABhAHIAdAAgACsAIAAkAGIAZQBnAGkAbgAuAEwAZQBuAGcAdABoACwAIAAkAHMAdABvAHAAIAAtACAAJABzAHQAYQByAHQAIAAtACAAJABiAGUAZwBpAG4ALgBMAGUAbgBnAHQAaAApAC4AVAByAGkAbQAoAFsAYwBoAGEAcgBdADEAMwAsACAAWwBjAGgAYQByAF0AMQAwACkADQAKACAAIAAgACAAJABzAHQAcgBlAGEAbQAgAD0AIABbAEkATwAuAEYAaQBsAGUAUwB0AHIAZQBhAG0AXQA6ADoAbgBlAHcAKAAkAGUAbgB2ADoAUABMAFUAUgBJAF8AQgBPAFQAXwBUAE0AUABfAFAAUwAxACwAIABbAEkATwAuAEYAaQBsAGUATQBvAGQAZQBdADoAOgBDAHIAZQBhAHQAZQBOAGUAdwAsACAAWwBJAE8ALgBGAGkAbABlAEEAYwBjAGUAcwBzAF0AOgA6AFcAcgBpAHQAZQAsACAAWwBJAE8ALgBGAGkAbABlAFMAaABhAHIAZQBdADoAOgBOAG8AbgBlACkADQAKACAAIAAgACAAdAByAHkAIAB7ACAAJABkAGEAdABhACAAPQAgAFsAVABlAHgAdAAuAFUAVABGADgARQBuAGMAbwBkAGkAbgBnAF0AOgA6AG4AZQB3ACgAJABmAGEAbABzAGUALAAgACQAdAByAHUAZQApAC4ARwBlAHQAQgB5AHQAZQBzACgAJABwAGEAeQBsAG8AYQBkACAAKwAgAFsAYwBoAGEAcgBdADEAMwAgACsAIABbAGMAaABhAHIAXQAxADAAKQA7ACAAJABzAHQAcgBlAGEAbQAuAFcAcgBpAHQAZQAoACQAZABhAHQAYQApADsAIAAkAHMAdAByAGUAYQBtAC4ARgBsAHUAcwBoACgAJAB0AHIAdQBlACkAIAB9ACAAZgBpAG4AYQBsAGwAeQAgAHsAIAAkAHMAdAByAGUAYQBtAC4ARABpAHMAcABvAHMAZQAoACkAIAB9AA0ACgAgACAAIAAgAGUAeABpAHQAIAAwAA0ACgB9AA0ACgBjAGEAdABjAGgAIAB7ACAAWwBDAG8AbgBzAG8AbABlAF0AOgA6AEUAcgByAG8AcgAuAFcAcgBpAHQAZQBMAGkAbgBlACgAJABfAC4ARQB4AGMAZQBwAHQAaQBvAG4ALgBNAGUAcwBzAGEAZwBlACkAOwAgAGUAeABpAHQAIAAxACAAfQA=
+"%PLURI_BOT_PWSH%" -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABFAHIAcgBvAHIAQQBjAHQAaQBvAG4AUAByAGUAZgBlAHIAZQBuAGMAZQAgAD0AIAAnAFMAdABvAHAAJwANAAoAdAByAHkAIAB7AA0ACgAgACAAIAAgAGkAZgAgACgAVABlAHMAdAAtAFAAYQB0AGgAIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFIARQBDAEUASQBQAFQAKQAgAHsAIAB0AGgAcgBvAHcAIAAnAEMAbwBtAHAAbABlAHQAaQBvAG4AIAByAGUAYwBlAGkAcAB0ACAAcABhAHQAaAAgAGEAbAByAGUAYQBkAHkAIABlAHgAaQBzAHQAcwAuACcAIAB9AA0ACgAgACAAIAAgACQAYgB5AHQAZQBzACAAPQAgAFsASQBPAC4ARgBpAGwAZQBdADoAOgBSAGUAYQBkAEEAbABsAEIAeQB0AGUAcwAoACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFMARQBMAEYAKQANAAoAIAAgACAAIAAkAHQAZQB4AHQAIAA9ACAAWwBUAGUAeAB0AC4AVQBUAEYAOABFAG4AYwBvAGQAaQBuAGcAXQA6ADoAbgBlAHcAKAAkAGYAYQBsAHMAZQAsACAAJAB0AHIAdQBlACkALgBHAGUAdABTAHQAcgBpAG4AZwAoACQAYgB5AHQAZQBzACkADQAKACAAIAAgACAAJABiAGUAZwBpAG4AIAA9ACAAJwAjACMAIwAgAD0APQA9ACAAUABPAFcARQBSAFMASABFAEwATABfAFAAQQBZAEwATwBBAEQAXwAnACAAKwAgACcAQgBFAEcASQBOACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAGUAbgBkACAAPQAgACcAIwAjACMAIAA9AD0APQAgAFAATwBXAEUAUgBTAEgARQBMAEwAXwBQAEEAWQBMAE8AQQBEAF8AJwAgACsAIAAnAEUATgBEACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAHMAdABhAHIAdAAgAD0AIAAkAHQAZQB4AHQALgBJAG4AZABlAHgATwBmACgAJABiAGUAZwBpAG4ALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAJABzAHQAbwBwACAAPQAgACQAdABlAHgAdAAuAEwAYQBzAHQASQBuAGQAZQB4AE8AZgAoACQAZQBuAGQALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAaQBmACAAKAAkAHMAdABhAHIAdAAgAC0AbAB0ACAAMAAgAC0AbwByACAAJABzAHQAbwBwACAALQBsAGUAIAAkAHMAdABhAHIAdAApACAAewAgAHQAaAByAG8AdwAgACcARQBtAGIAZQBkAGQAZQBkACAAcABhAHkAbABvAGEAZAAgAG0AYQByAGsAZQByAHMAIABhAHIAZQAgAGkAbgB2AGEAbABpAGQALgAnACAAfQANAAoAIAAgACAAIAAkAHAAYQB5AGwAbwBhAGQAIAA9ACAAJAB0AGUAeAB0AC4AUwB1AGIAcwB0AHIAaQBuAGcAKAAkAHMAdABhAHIAdAAgACsAIAAkAGIAZQBnAGkAbgAuAEwAZQBuAGcAdABoACwAIAAkAHMAdABvAHAAIAAtACAAJABzAHQAYQByAHQAIAAtACAAJABiAGUAZwBpAG4ALgBMAGUAbgBnAHQAaAApAC4AVAByAGkAbQAoAFsAYwBoAGEAcgBdADEAMwAsACAAWwBjAGgAYQByAF0AMQAwACkADQAKACAAIAAgACAAJABzAHQAcgBlAGEAbQAgAD0AIABbAEkATwAuAEYAaQBsAGUAUwB0AHIAZQBhAG0AXQA6ADoAbgBlAHcAKAAkAGUAbgB2ADoAUABMAFUAUgBJAF8AQgBPAFQAXwBUAE0AUABfAFAAUwAxACwAIABbAEkATwAuAEYAaQBsAGUATQBvAGQAZQBdADoAOgBDAHIAZQBhAHQAZQBOAGUAdwAsACAAWwBJAE8ALgBGAGkAbABlAEEAYwBjAGUAcwBzAF0AOgA6AFcAcgBpAHQAZQAsACAAWwBJAE8ALgBGAGkAbABlAFMAaABhAHIAZQBdADoAOgBOAG8AbgBlACkADQAKACAAIAAgACAAdAByAHkAIAB7ACAAJABkAGEAdABhACAAPQAgAFsAVABlAHgAdAAuAFUAVABGADgARQBuAGMAbwBkAGkAbgBnAF0AOgA6AG4AZQB3ACgAJABmAGEAbABzAGUALAAgACQAdAByAHUAZQApAC4ARwBlAHQAQgB5AHQAZQBzACgAJABwAGEAeQBsAG8AYQBkACAAKwAgAFsAYwBoAGEAcgBdADEAMwAgACsAIABbAGMAaABhAHIAXQAxADAAKQA7ACAAJABzAHQAcgBlAGEAbQAuAFcAcgBpAHQAZQAoACQAZABhAHQAYQApADsAIAAkAHMAdAByAGUAYQBtAC4ARgBsAHUAcwBoACgAJAB0AHIAdQBlACkAIAB9ACAAZgBpAG4AYQBsAGwAeQAgAHsAIAAkAHMAdAByAGUAYQBtAC4ARABpAHMAcABvAHMAZQAoACkAIAB9AA0ACgAgACAAIAAgAGUAeABpAHQAIAAwAA0ACgB9AA0ACgBjAGEAdABjAGgAIAB7ACAAWwBDAG8AbgBzAG8AbABlAF0AOgA6AEUAcgByAG8AcgAuAFcAcgBpAHQAZQBMAGkAbgBlACgAJABfAC4ARQB4AGMAZQBwAHQAaQBvAG4ALgBNAGUAcwBzAGEAZwBlACkAOwAgAGUAeABpAHQAIAAxACAAfQA=
 if errorlevel 1 exit /b 1
 if not exist "%PLURI_BOT_TMP_PS1%" exit /b 1
 setlocal EnableDelayedExpansion
 (
-    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "!PLURI_BOT_TMP_PS1!" -SelfPath "!PLURI_BOT_SELF!"
+    "!PLURI_BOT_PWSH!" -NoProfile -ExecutionPolicy Bypass -File "!PLURI_BOT_TMP_PS1!" -SelfPath "!PLURI_BOT_SELF!"
     set "PLURI_BOT_NATIVE=!ERRORLEVEL!"
     set "PLURI_BOT_RETURN=4"
     set "PLURI_BOT_VALID="
@@ -44,7 +186,7 @@ setlocal EnableDelayedExpansion
         >&2 echo Retained temporary payload: !PLURI_BOT_TMP_PS1!
         set "PLURI_BOT_RETURN=4"
     ) else (
-        pwsh.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABiAHUAZgBmAGUAcgAgAD0AIABbAEkATwAuAE0AZQBtAG8AcgB5AFMAdAByAGUAYQBtAF0AOgA6AG4AZQB3ACgAWwBDAG8AbgB2AGUAcgB0AF0AOgA6AEYAcgBvAG0AQgBhAHMAZQA2ADQAUwB0AHIAaQBuAGcAKAAnAEgANABzAEkAQQBBAEEAQQBBAEEAQQBBAEMAcwAxAFgAYgBXADgAYQBPAFIARAArAGoAcwBSAC8AbQBFAFMAbwBMAEMAcQBzAEMASwBuAHUAYwBsAFIASQBUAFEAaABwAFYAMABvAFQARgBCAEoAVgB1AGcAaABWAGoAbgBjAEkAVgBvAHkAOQBzAG0AZABUAGEASgB2AC8AWAB0AG0ANwBDAHcAdQBVAHQATAAyAGUAZABPAGMAUABZAGIAMwByAG0AWABuAG0AOABiAHgAbABrAGkAcABPAFEAaQB1AEkAbABDAEQAQgBwAFAAaQBNAHIAYQBGAE0AagBUAGoAUgBkAEMAWQBrAFgAagBBAFMAagB3AGgAZgBxAGgAVQBBAEEARABHAEIAbwBLAFoAUwBLAGEARwBsAEUASQBMADYAOQBzAGsANgB0AEoAaQBGAFcAMQBvAGsATwBHADQAMAA0AEEAcwBZAHAATgBRAG8AZQBNAG8AVQBIAE0AZAB4ADYAMwBxAFIASQBQAGkALwBwAHoAZwBSAHoAcQB4AFcAOABLAFoAZQByAGEAUgBXAHEASABzAFkATABTAHoAaAA3AFAAWAA2AE4AdQB6AHIAVwBhAEkAVgBLAG4AcQB2AFkANQBTAGIAWAA2AFAATAB6AFQAZABYAHEAUwBJAHgAdwB6AEIAUwBoAEUAWQBuAEkAegBTAFAAZwBxAE4AZABIAG4AcwB2AHUATgBGAFcAVAB5AGoAOABJAE4AUgBoAEoAeAB5AHgAQwBiADUAagBLAHAAYgArAFQATABXAFMAcABIAGQAUwBjAEwARABFAFMASABEAGcAawBsAGsATAAyADkANQBXAEsAegBrAHgAaQBSAEcAUABqAEIAQwA0AFYAcABZAGcARgBZAHIAZwBDAGwAbAA4AFQARwBUAEUAWABVAHAAbwBvAFEAZgB0ACsAVgBIADcAOQBjADcAagBsAHcAbQBxAHcAVgB4AFkAYwB1AGgANgBjAFAAagA4AHkAUwB0AE0AbQBMAEUANAAxAE8ANgBGAFUAOQAxAHUAZAA5AHAAdQA3AFIAWQA3AFkAZgB3AGgAVABVAFkANABZADQAbwBFAHoAdwBEAGwAUQBrADQAcQBrADcAcwA5AGwAVABLAGEASgBkAHAAUQBzAFAAKwBBAFIAcQBFADgANwBJAFMAeABsAFAAdABOADYARQArAFoARwBhAEcAegBsAGoAKwBGAE4AMABwAHcASABXAE0AVABSAGsAagBuAHoATgBMAEEARwBHADIAZwBCADIAUgBTAGIASQB6AFgAZwBlAFIARQA0AHAAegBRAEsASABCAHMATwB4AFkAegB4AHEARgB2AGsASgBGAC8AOABTAEcAdwBaAEIAdwBEAEMAYQBOAHAATQB3AFAATwBPAEUAZAByADgANAAyAGQATQBvAE4ATgBpAEIAUQBOAHkAWQBCAEYAbgBoAHAAQgBpAC8AeABqAEwARwB5AGkAcgBRACsAbwAvAE0AMQBFAHMAbgB1ADcAUABFADQANABTAHkAUQBqAGIAUAB5AE0AdgA3AC8AcwAxAEoAMwBXAEUAdAA2AGkARAA0ADkASQBUAGIAUwBaAE0AWQBmAGsAWgBKAEYANQBPAFoAZwBIAEcAMgA1AFAALwBVADgAVABIAE4AQQBIAG8AZQBJAGwAegByAHQAMABNAGsARgBUAGUAQwB3ACsAbAB3AEMAdgB4ADIAVgBPAFYAcQBSAHMAZwBwAHgAMgA2AGYAZgBBAFkAbQBHAFEAawB6AGEATABSAHEAWQBvAEQAMQB5ADMAMQBxAHgAQwBEADkANAB6AFkANgBkAE0AaABzAGQAUwBhAHYANwB1AHIAZABSADMAVABBAGEAZABWAHcANQBFAEkAVQBKAG0AcwBkAHEAVQBWAEIAVgBGAFkAdQA5AFoASABnAHAAZwBCADgAMgBsAHEANQAxAFgAagBSAHoAWQBEAHEAMwBlADYAdABUAG8AVAA2AEQAdwBFAC8AaQBrAEgAYwB3ADUASgBrADUAMQBVAEMAQgArAG0AOQAxAFoAOQB0AFYAZABYAE4AQQBvAG8AMwBiAHIAcQBXAEMAeQBXAEoANQBrAEsAZABTAEQAUwA0AGwAVQA4AFMAbgB5AEIANAB5AEQAdwBMADEAdgBGAEkAcABkAE0AawBlAEsARABqAHQAQgBBAGYAagBnAGoAeQAzAFYAbgBtAGQAaABUAHcAdQBtAFMAMQBRADYAKwBaAE0ARgA0AFYASwA4AGMAOQBDAEEAdgBSADQAVQArAFYAcgBtAHIAcQB4AGgAcgA3AGUANgBPAFAAagA2AEYAWQBLADkAMQBmAGIARgBpAHgAegAyAFgAZwA4AE8ARwB1ADcAcgBiAG0AdgB0AHoATgBxAHYAVQBCAHgAZAByAHYAagBkAHYAMQBFADQAZAB5AEcARwBNAFUAeQBFAFIASABEADEAdgBlAG4ATgBBADkAZQBwAG8AaQBaAG8AQQB3AG0AcQAyAEkAVgBqAGoAQgBLAGQAVwBMAGoALwBRAC8ASgAvAFAAbABiACsAVwBzAFgASwAwAFgAOABWAEsAZwA1AHQAcwBDAHMAawBHAHYAQQBDAEEAaABjAHoAegBwAGQAVgA0AFEALwBMAHAAZgBvADMAYgB5AEYAWABCAFkAbgBUAFoAWQBFAFoAQgBLAFUASgBFAGoAUQB6AFEAWQBUAHgAdgAwAHIANAB3AGQASAAvAEkAVAB2AHYARgBvAFMAMwBZAHgAQQB4AEsAaABMAGsAVQBzAG8AWgA4AEcAOAA3AHIAOABZAGIAMABvAFcAaAB2AGsANABXAHkAOQBnAHYAUgBKAHYAUQBYAG0AMwBDAGMAMQBUADMATgBGADMAVgAxAFcATABsADQAMABwAGYAcQAwAGMAMABGAEYANwByAGQAegBnAGYAKwBTAG8AYgBGAEwASgBsAHoAUABsAFkANAA5AFoARQBLAEMAYgBsADcAcgBKAFkAZwBEAHMAegBpAEUAVgBSAHoAUwBOAG4AVwArAEgAVAB6ADkAVAA3AEkAYQBQAHAAZQByAC8AOABVAGEAWABQAFIANgBUAHYAdABRAG4AWAAxADAAdAB0AE8ATgBPADMAUABzAE0AMAA0AGMAKwBpAFIAWQBWAC8AbwA5AEgATgB0AGEARwBsAHUAVAAyAFkAZgBOADAAYwBPAHQAYgBFAHkAMgA2ADcAcwBNAHgAdwBoAEoARwBOADEAQwBPAFQASQBtADcAcwBwAFAASgAzAEkAMgAwAHQAeQB2AEkAYgBMADMAcABvAEUAZgA0AHIARgBuAFAAQgBwADIAcgBsAHEAVgBxAHAAdgAvAEUALwAxAFUAcgBOADYAegAzADIAdwAvAFAAUQA0AEEAUQBOAEsAdQA1AFkAcgBJADkASQBKAC8AVgBxAHAAZQBhAGQAWQBLADUAawA5AHEAQQAyAFkAZABKAGkAdABVAEoAbQBVAFQAagB6ADcATQBDAGQASABhAGsASgB3AGgAbgAwADMARgBEAFIAaQB0AHgAagA2ADEAdwBRAEcAaQBiAGQAegBVAE0ATgAxAFcATgAzAGUASAA1AHoARgBYADAAOAB1AGIAegArAGUARABYAG8ARAA2AEwAaABOAGIAVABPAHQATwBGAFkAbQB0AGUAZABrAG4AQQA0AGkAbQB4AGYASwAyAEoAQwBvAFkARwBXAE4AcABuAHkAUABBACsAZwBkAFUAOQB3ADAARABuAHkASAAzAEsASgAwAHUAegBhAHUAbQBNAHEAaAB0AHYAbwBNAGwAeQB2AGIAZQBOAHUAZAA3ADIANgB1AGYAOABLADIAbQA3AHEAegAyADYAbwA3AHEAYgAyAHIAQgBlAEEAUQBZADQAaQBJAGQAOAA1AGcARQArAFoAdQBzAGMANAByAEIAZgB4AFgAaQBzAGwAKwBPADAAMgBIAGUATgB1AHQAeAB6AHoARwBjAEMAegBWAE0AbwBMAE4AcwBOAG0AegBtADQAZQBMADcAVgBsAHAAKwBwAHQAVQBuAFIAeABlAGQARQBmAHcARQB1AG8AUQB4ADEAZQBiAHYATgAzAGYAWABOADEAQQBTAC8AaABsAGsAKwBaAEcAUgA4AGMAcgBoADcAYgB1AFcAYgBHAEsAVwBYAFMAUQBiAHoARwBPAFkAVQAzADEAMgBkAEgAQQA4AFcAMQBhADMAcgBqAGIAbABmAGgAcAB5AEIARAAwAG8AUwBhAEgAeABkAGQASABPAGIARgBvAHkARABQAFUAOABiAGkAWQB5AGwAZABnADcAWQBiAHIAaABSAFYAMQB0ADkAYgBiAHEAMwBGAEYAYQA2AGMAZQBwADcAYwBMAFYANgBkAG8AbgAvAE0AWgAyADUANgBXAGYAZQBlAE4AYgAyADgAdwBPADIANwBYAFUAcwBFAFIAMAB3ACsAZQA2ADgAbwBPAFgAVQBUAEEAMgA2AFMANABUAE8ATgBNACsATABUAEkAbQBkAHUAKwAxAHAAWgA3AFUAVgA4ACsAbwBVAGYAagBDAEEAOABGAHcAcQBEACsAaABYADYANABJADYAQgBiADQASAByAGYAdgArACsAZgBiADYAVQBHAEcAKwA1AFoAcgBwAEMANgAvAHoARgB1AFMARABvADUATABuAHYATgArADEAdgAyADMASABVAHUAVABJAFAAQQBBAEEAPQAnACkAKQA7ACAAJABnAHoAaQBwACAAPQAgAFsASQBPAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAC4ARwBaAGkAcABTAHQAcgBlAGEAbQBdADoAOgBuAGUAdwAoACQAYgB1AGYAZgBlAHIALAAgAFsASQBPAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAE0AbwBkAGUAXQA6ADoARABlAGMAbwBtAHAAcgBlAHMAcwApADsAIAAkAHIAZQBhAGQAZQByACAAPQAgAFsASQBPAC4AUwB0AHIAZQBhAG0AUgBlAGEAZABlAHIAXQA6ADoAbgBlAHcAKAAkAGcAegBpAHAAKQA7ACAAJgAgACgAWwBzAGMAcgBpAHAAdABiAGwAbwBjAGsAXQA6ADoAQwByAGUAYQB0AGUAKAAkAHIAZQBhAGQAZQByAC4AUgBlAGEAZABUAG8ARQBuAGQAKAApACkAKQA=
+        "!PLURI_BOT_PWSH!" -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABiAHUAZgBmAGUAcgAgAD0AIABbAEkATwAuAE0AZQBtAG8AcgB5AFMAdAByAGUAYQBtAF0AOgA6AG4AZQB3ACgAWwBDAG8AbgB2AGUAcgB0AF0AOgA6AEYAcgBvAG0AQgBhAHMAZQA2ADQAUwB0AHIAaQBuAGcAKAAnAEgANABzAEkAQQBBAEEAQQBBAEEAQQBBAEMAcwAxAFgAYgBXADgAYQBPAFIARAArAGoAcwBSAC8AbQBFAFMAbwBMAEMAcQBzAEMASwBuAHUAYwBsAFIASQBUAFEAaABwAFYAMABvAFQARgBCAEoAVgB1AGcAaABWAGoAbgBjAEkAVgBvAHkAOQBzAG0AZABUAGEASgB2AC8AWAB0AG0ANwBDAHcAdQBVAHQATAAyAGUAZABPAGMAUABZAGIAMwByAG0AWABuAG0AOABiAHgAbABrAGkAcABPAFEAaQB1AEkAbABDAEQAQgBwAFAAaQBNAHIAYQBGAE0AagBUAGoAUgBkAEMAWQBrAFgAagBBAFMAagB3AGgAZgBxAGgAVQBBAEEARABHAEIAbwBLAFoAUwBLAGEARwBsAEUASQBMADYAOQBzAGsANgB0AEoAaQBGAFcAMQBvAGsATwBHADQAMAA0AEEAcwBZAHAATgBRAG8AZQBNAG8AVQBIAE0AZAB4ADYAMwBxAFIASQBQAGkALwBwAHoAZwBSAHoAcQB4AFcAOABLAFoAZQByAGEAUgBXAHEASABzAFkATABTAHoAaAA3AFAAWAA2AE4AdQB6AHIAVwBhAEkAVgBLAG4AcQB2AFkANQBTAGIAWAA2AFAATAB6AFQAZABYAHEAUwBJAHgAdwB6AEIAUwBoAEUAWQBuAEkAegBTAFAAZwBxAE4AZABIAG4AcwB2AHUATgBGAFcAVAB5AGoAOABJAE4AUgBoAEoAeAB5AHgAQwBiADUAagBLAHAAYgArAFQATABXAFMAcABIAGQAUwBjAEwARABFAFMASABEAGcAawBsAGsATAAyADkANQBXAEsAegBrAHgAaQBSAEcAUABqAEIAQwA0AFYAcABZAGcARgBZAHIAZwBDAGwAbAA4AFQARwBUAEUAWABVAHAAbwBvAFEAZgB0ACsAVgBIADcAOQBjADcAagBsAHcAbQBxAHcAVgB4AFkAYwB1AGgANgBjAFAAagA4AHkAUwB0AE0AbQBMAEUANAAxAE8ANgBGAFUAOQAxAHUAZAA5AHAAdQA3AFIAWQA3AFkAZgB3AGgAVABVAFkANABZADQAbwBFAHoAdwBEAGwAUQBrADQAcQBrADcAcwA5AGwAVABLAGEASgBkAHAAUQBzAFAAKwBBAFIAcQBFADgANwBJAFMAeABsAFAAdABOADYARQArAFoARwBhAEcAegBsAGoAKwBGAE4AMABwAHcASABXAE0AVABSAGsAagBuAHoATgBMAEEARwBHADIAZwBCADIAUgBTAGIASQB6AFgAZwBlAFIARQA0AHAAegBRAEsASABCAHMATwB4AFkAegB4AHEARgB2AGsASgBGAC8AOABTAEcAdwBaAEIAdwBEAEMAYQBOAHAATQB3AFAATwBPAEUAZAByADgANAAyAGQATQBvAE4ATgBpAEIAUQBOAHkAWQBCAEYAbgBoAHAAQgBpAC8AeABqAEwARwB5AGkAcgBRACsAbwAvAE0AMQBFAHMAbgB1ADcAUABFADQANABTAHkAUQBqAGIAUAB5AE0AdgA3AC8AcwAxAEoAMwBXAEUAdAA2AGkARAA0ADkASQBUAGIAUwBaAE0AWQBmAGsAWgBKAEYANQBPAFoAZwBIAEcAMgA1AFAALwBVADgAVABIAE4AQQBIAG8AZQBJAGwAegByAHQAMABNAGsARgBUAGUAQwB3ACsAbAB3AEMAdgB4ADIAVgBPAFYAcQBSAHMAZwBwAHgAMgA2AGYAZgBBAFkAbQBHAFEAawB6AGEATABSAHEAWQBvAEQAMQB5ADMAMQBxAHgAQwBEADkANAB6AFkANgBkAE0AaABzAGQAUwBhAHYANwB1AHIAZABSADMAVABBAGEAZABWAHcANQBFAEkAVQBKAG0AcwBkAHEAVQBWAEIAVgBGAFkAdQA5AFoASABnAHAAZwBCADgAMgBsAHEANQAxAFgAagBSAHoAWQBEAHEAMwBlADYAdABUAG8AVAA2AEQAdwBFAC8AaQBrAEgAYwB3ADUASgBrADUAMQBVAEMAQgArAG0AOQAxAFoAOQB0AFYAZABYAE4AQQBvAG8AMwBiAHIAcQBXAEMAeQBXAEoANQBrAEsAZABTAEQAUwA0AGwAVQA4AFMAbgB5AEIANAB5AEQAdwBMADEAdgBGAEkAcABkAE0AawBlAEsARABqAHQAQgBBAGYAagBnAGoAeQAzAFYAbgBtAGQAaABUAHcAdQBtAFMAMQBRADYAKwBaAE0ARgA0AFYASwA4AGMAOQBDAEEAdgBSADQAVQArAFYAcgBtAHIAcQB4AGgAcgA3AGUANgBPAFAAagA2AEYAWQBLADkAMQBmAGIARgBpAHgAegAyAFgAZwA4AE8ARwB1ADcAcgBiAG0AdgB0AHoATgBxAHYAVQBCAHgAZAByAHYAagBkAHYAMQBFADQAZAB5AEcARwBNAFUAeQBFAFIASABEADEAdgBlAG4ATgBBADkAZQBwAG8AaQBaAG8AQQB3AG0AcQAyAEkAVgBqAGoAQgBLAGQAVwBMAGoALwBRAC8ASgAvAFAAbABiACsAVwBzAFgASwAwAFgAOABWAEsAZwA1AHQAcwBDAHMAawBHAHYAQQBDAEEAaABjAHoAegBwAGQAVgA0AFEALwBMAHAAZgBvADMAYgB5AEYAWABCAFkAbgBUAFoAWQBFAFoAQgBLAFUASgBFAGoAUQB6AFEAWQBUAHgAdgAwAHIANAB3AGQASAAvAEkAVAB2AHYARgBvAFMAMwBZAHgAQQB4AEsAaABMAGsAVQBzAG8AWgA4AEcAOAA3AHIAOABZAGIAMABvAFcAaAB2AGsANABXAHkAOQBnAHYAUgBKAHYAUQBYAG0AMwBDAGMAMQBUADMATgBGADMAVgAxAFcATABsADQAMABwAGYAcQAwAGMAMABGAEYANwByAGQAegBnAGYAKwBTAG8AYgBGAEwASgBsAHoAUABsAFkANAA5AFoARQBLAEMAYgBsADcAcgBKAFkAZwBEAHMAegBpAEUAVgBSAHoAUwBOAG4AVwArAEgAVAB6ADkAVAA3AEkAYQBQAHAAZQByAC8AOABVAGEAWABQAFIANgBUAHYAdABRAG4AWAAxADAAdAB0AE8ATgBPADMAUABzAE0AMAA0AGMAKwBpAFIAWQBWAC8AbwA5AEgATgB0AGEARwBsAHUAVAAyAFkAZgBOADAAYwBPAHQAYgBFAHkAMgA2ADcAcwBNAHgAdwBoAEoARwBOADEAQwBPAFQASQBtADcAcwBwAFAASgAzAEkAMgAwAHQAeQB2AEkAYgBMADMAcABvAEUAZgA0AHIARgBuAFAAQgBwADIAcgBsAHEAVgBxAHAAdgAvAEUALwAxAFUAcgBOADYAegAzADIAdwAvAFAAUQA0AEEAUQBOAEsAdQA1AFkAcgBJADkASQBKAC8AVgBxAHAAZQBhAGQAWQBLADUAawA5AHEAQQAyAFkAZABKAGkAdABVAEoAbQBVAFQAagB6ADcATQBDAGQASABhAGsASgB3AGgAbgAwADMARgBEAFIAaQB0AHgAagA2ADEAdwBRAEcAaQBiAGQAegBVAE0ATgAxAFcATgAzAGUASAA1AHoARgBYADAAOAB1AGIAegArAGUARABYAG8ARAA2AEwAaABOAGIAVABPAHQATwBGAFkAbQB0AGUAZABrAG4AQQA0AGkAbQB4AGYASwAyAEoAQwBvAFkARwBXAE4AcABuAHkAUABBACsAZwBkAFUAOQB3ADAARABuAHkASAAzAEsASgAwAHUAegBhAHUAbQBNAHEAaAB0AHYAbwBNAGwAeQB2AGIAZQBOAHUAZAA3ADIANgB1AGYAOABLADIAbQA3AHEAegAyADYAbwA3AHEAYgAyAHIAQgBlAEEAUQBZADQAaQBJAGQAOAA1AGcARQArAFoAdQBzAGMANAByAEIAZgB4AFgAaQBzAGwAKwBPADAAMgBIAGUATgB1AHQAeAB6AHoARwBjAEMAegBWAE0AbwBMAE4AcwBOAG0AegBtADQAZQBMADcAVgBsAHAAKwBwAHQAVQBuAFIAeABlAGQARQBmAHcARQB1AG8AUQB4ADEAZQBiAHYATgAzAGYAWABOADEAQQBTAC8AaABsAGsAKwBaAEcAUgA4AGMAcgBoADcAYgB1AFcAYgBHAEsAVwBYAFMAUQBiAHoARwBPAFkAVQAzADEAMgBkAEgAQQA4AFcAMQBhADMAcgBqAGIAbABmAGgAcAB5AEIARAAwAG8AUwBhAEgAeABkAGQASABPAGIARgBvAHkARABQAFUAOABiAGkAWQB5AGwAZABnADcAWQBiAHIAaABSAFYAMQB0ADkAYgBiAHEAMwBGAEYAYQA2AGMAZQBwADcAYwBMAFYANgBkAG8AbgAvAE0AWgAyADUANgBXAGYAZQBlAE4AYgAyADgAdwBPADIANwBYAFUAcwBFAFIAMAB3ACsAZQA2ADgAbwBPAFgAVQBUAEEAMgA2AFMANABUAE8ATgBNACsATABUAEkAbQBkAHUAKwAxAHAAWgA3AFUAVgA4ACsAbwBVAGYAagBDAEEAOABGAHcAcQBEACsAaABYADYANABJADYAQgBiADQASAByAGYAdgArACsAZgBiADYAVQBHAEcAKwA1AFoAcgBwAEMANgAvAHoARgB1AFMARABvADUATABuAHYATgArADEAdgAyADMASABVAHUAVABJAFAAQQBBAEEAPQAnACkAKQA7ACAAJABnAHoAaQBwACAAPQAgAFsASQBPAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAC4ARwBaAGkAcABTAHQAcgBlAGEAbQBdADoAOgBuAGUAdwAoACQAYgB1AGYAZgBlAHIALAAgAFsASQBPAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAC4AQwBvAG0AcAByAGUAcwBzAGkAbwBuAE0AbwBkAGUAXQA6ADoARABlAGMAbwBtAHAAcgBlAHMAcwApADsAIAAkAHIAZQBhAGQAZQByACAAPQAgAFsASQBPAC4AUwB0AHIAZQBhAG0AUgBlAGEAZABlAHIAXQA6ADoAbgBlAHcAKAAkAGcAegBpAHAAKQA7ACAAJgAgACgAWwBzAGMAcgBpAHAAdABiAGwAbwBjAGsAXQA6ADoAQwByAGUAYQB0AGUAKAAkAHIAZQBhAGQAZQByAC4AUgBlAGEAZABUAG8ARQBuAGQAKAApACkAKQA=
         if not "!ERRORLEVEL!"=="0" set "PLURI_BOT_RETURN=4"
     )
     exit /b !PLURI_BOT_RETURN!
@@ -1465,7 +1607,7 @@ public static class PluriBotFingerprintNative
 
     private static string Fingerprint(string prefix, List<string> kept)
     {
-        return Convert.ToHexStringLower(SHA256.HashData(new UTF8Encoding(false).GetBytes(prefix + string.Join(",", kept))));
+        return Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false).GetBytes(prefix + string.Join(",", kept)))).ToLowerInvariant();
     }
 }
 '@
@@ -1771,7 +1913,7 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotEngineVersion = 3
+$script:PluriBotEngineVersion = 5
 # The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
 # batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
 # legacy package, which this engine refuses.
@@ -1835,7 +1977,7 @@ function Get-PluriBotBootstrapIdentity {
     $begin = [Array]::IndexOf($lines, $beginMarker)
     $end = [Array]::IndexOf($lines, $endMarker)
     if ($begin -le 1 -or $end -le $begin -or $lines[-2] -cne $endMarker -or @($lines[1..($begin - 1)] | Where-Object { $_.Length -gt 0 }).Count -eq 0) { throw [FormatException]::new('Invalid payload placement.') }
-    $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes))
+    $sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
     $identity = [pscustomobject]@{ Version = $batchVersion; Sha256 = $sha256; Length = $Bytes.Length; Bytes = $Bytes.Clone(); EngineForm = $false; Mark = $mark; EngineSha256 = $null; MissionSha256 = $null; MissionId = $null; MissionVersion = $null; PackageFile = $null; MissionFiles = $null; Project = $null; Seed = $null; State = $null; PublishedBytes = $null; PublishedSha256 = $sha256; StateKnown = $false }
     $sections = Get-PluriBotSectionLayout -Lines $lines -Begin $begin
     $names = @($sections | ForEach-Object { $_.Name })
@@ -1853,9 +1995,9 @@ function Get-PluriBotBootstrapIdentity {
     }
     $engineBytes = $utf8.GetBytes([string]::Join($newline, $engineLines))
     $publishedBytes = $utf8.GetBytes([string]::Join($newline, $publishedLines))
-    $identity.EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($engineBytes))
+    $identity.EngineSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($engineBytes)).ToLowerInvariant()
     $identity.PublishedBytes = $publishedBytes
-    $identity.PublishedSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($publishedBytes))
+    $identity.PublishedSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($publishedBytes)).ToLowerInvariant()
     # The engine form is the engine text alone: every section empty and no mark, so its SHA-256 is its engine hash.
     $isEngineForm = $null -eq $mark -and @($sections | Where-Object { $_.Body.Count -gt 0 }).Count -eq 0
     if ($EngineForm) {
@@ -2002,7 +2144,7 @@ function Invoke-PluriBotRepairRelaunch {
 # Embedded sections. The framing, the section region, both body grammars, the engine hash, the mission hash and the published form are
 # fixed for every later version, so all versions compute the same values for the same file.
 $script:PluriBotSectionPrefix = '### === DLSS5_' + 'SECTION_'
-$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
 $script:PluriBotTestRecordLimit = 256
 $script:PluriBotTestDeclarationLimit = 32
 # The one test-name grammar that declarations, test file names, records and the run item share.
@@ -2140,7 +2282,7 @@ function Get-PluriBotMissionHash {
             $stream.Write($content, 0, $content.Length)
         }
 
-        return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
+        return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant()
     }
     finally { $stream.Dispose() }
 }
@@ -2690,7 +2832,7 @@ function ConvertTo-PluriBotMachineConfigBytes {
 }
 
 function New-PluriBotUpdateRecord {
-    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromPair = $null, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$ReplacedEdit = $false, [AllowNull()][string]$BackupSha256 = $null, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
+    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromPair = $null, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
 
     # A [string] parameter turns a passed null into an empty string, so the optional values are normalized back to null. The previous pair
     # is the copy's displayed pair before the update, which only the what's-changed box reads.
@@ -2698,7 +2840,7 @@ function New-PluriBotUpdateRecord {
     $pair = & $normalize $FromPair
     if ($null -ne $pair -and $pair -cnotmatch $script:PluriBotDisplayedPairPattern) { throw [FormatException]::new('update_from_pair is invalid.') }
 
-    return [pscustomobject]@{ FromVersion = $FromVersion; FromPair = $pair; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; ReplacedEdit = $ReplacedEdit; BackupSha256 = (& $normalize $BackupSha256); EngineBackupSha256 = $null; KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
+    return [pscustomobject]@{ FromVersion = $FromVersion; FromPair = $pair; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; EngineBackupSha256 = $null; KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
 }
 
 function Get-PluriBotUpdateOffer {
@@ -2801,19 +2943,18 @@ function ConvertFrom-PluriBotStateBody {
         if (-not $state.MissionEdited) { throw [FormatException]::new('replaced_mission_hash requires mission_edited.') }
         $state.ReplacedMissionHash = & $hash 'replaced_mission_hash'
     }
-    $updateKeys = @('update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+    $updateKeys = @('update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
     if (@($updateKeys | Where-Object { $values.Contains($_) }).Count -gt 0) {
         $version = 0
         if (-not $values.Contains('update_from_version') -or $values['update_from_version'] -cnotmatch '\A[1-9][0-9]{0,8}\z' -or -not [int]::TryParse($values['update_from_version'], [ref]$version)) { throw [FormatException]::new('update_from_version is invalid.') }
         if (-not $values.Contains('update_from_sha256') -or -not $values.Contains('update_replaced_edit')) { throw [FormatException]::new('Update record is incomplete.') }
-        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromPair $(if ($values.Contains('update_from_pair')) { $values['update_from_pair'] } else { $null }) -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256') -ReplacedEdit (& $boolean 'update_replaced_edit')
-        if ($state.Update.ReplacedEdit -ne $values.Contains('update_backup_sha256')) { throw [FormatException]::new('update_backup_sha256 must be present exactly when update_replaced_edit is true.') }
-        if ($state.Update.ReplacedEdit) { $state.Update.BackupSha256 = & $hash 'update_backup_sha256' }
+        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromPair $(if ($values.Contains('update_from_pair')) { $values['update_from_pair'] } else { $null }) -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256')
+        # No update replaces an edited mission. Engines v1 to v3 require the line, so it stays with its one value.
+        if ($values['update_replaced_edit'] -cne 'false') { throw [FormatException]::new('update_replaced_edit must be false.') }
         if ($values.Contains('update_engine_backup_sha256')) { $state.Update.EngineBackupSha256 = & $hash 'update_engine_backup_sha256' }
-        # An engine-only update kept the copy's mission, so it replaced no edit; only such a record can offer the release's mission.
+        # An engine-only update kept the copy's mission; only such a record can offer the release's mission.
         if ($values.Contains('update_kept_mission')) {
             if ($values['update_kept_mission'] -cne 'true') { throw [FormatException]::new('update_kept_mission must be true when present.') }
-            if ($state.Update.ReplacedEdit) { throw [FormatException]::new('update_kept_mission cannot come with update_replaced_edit: true.') }
             $state.Update.KeptMission = $true
         }
         if ($values.Contains('update_offered_mission_hash')) {
@@ -2856,8 +2997,7 @@ function ConvertTo-PluriBotStateBody {
         if ($null -ne $fromPair) { $lines.Add('update_from_pair: ' + $fromPair) }
         if ($null -ne $State.Update.FromMissionHash) { $lines.Add('update_from_mission_hash: ' + $State.Update.FromMissionHash) }
         $lines.Add('update_from_sha256: ' + $State.Update.FromSha256)
-        $lines.Add('update_replaced_edit: ' + $(if ($State.Update.ReplacedEdit) { 'true' } else { 'false' }))
-        if ($State.Update.ReplacedEdit) { $lines.Add('update_backup_sha256: ' + $State.Update.BackupSha256) }
+        $lines.Add('update_replaced_edit: false')
         $engineBackupSha256 = Get-PluriBotStateField $State.Update 'EngineBackupSha256'
         if ($null -ne $engineBackupSha256) { $lines.Add('update_engine_backup_sha256: ' + $engineBackupSha256) }
         $offer = Get-PluriBotUpdateOffer $State.Update
@@ -4938,7 +5078,7 @@ function Get-PluriBotSharedStateStamp {
         $pieces.Add([string]$State.Stage.CommandSnapshot.LeafIdentity)
         $pieces.Add([string]$State.Stage.MetadataSnapshot.LeafIdentity)
         if ($null -ne $State.Stage.Identity) { $pieces.Add($State.Stage.Identity.Sha256) }
-        if ($null -ne $State.Stage.Metadata) { $pieces.Add([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([byte[]]$State.Stage.Metadata.Bytes))) }
+        if ($null -ne $State.Stage.Metadata) { $pieces.Add([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$State.Stage.Metadata.Bytes)).ToLowerInvariant()) }
     }
 
     return [string]::Join('|', $pieces)
@@ -4947,7 +5087,7 @@ function Get-PluriBotSharedStateStamp {
 function Test-PluriBotLocalMissionPublished {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Trust)
 
-    # The .bkp and update_replaced_edit test: the copy's published form matches the whole-file record for its version. A local engine alone
+    # The .bkp test: the copy's published form matches the whole-file record for its version. A local engine alone
     # changes the published form, so for a copy on one the mission counts as published only while its hash is the published mission its
     # adoption recorded, which never depends on the canonical copy; an unknown one counts as edited.
     if (Test-PluriBotLocalEngine $Local) {
@@ -4973,7 +5113,7 @@ function Test-PluriBotEngineOnlyUpdate {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
     # From v59 an edited DLSS copy keeps its mission and takes only the release's engine; every other update replaces the whole file.
-    if ($null -eq $Local.State -or $Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
+    if ($Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
 
     return -not (Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust)
 }
@@ -4984,12 +5124,10 @@ function New-PluriBotUpdatedCopyBytes {
     $missionPublished = Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust
     $engineOnly = Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust
     $fromMission = $null
-    if ($null -ne $Local.State) {
-        # An edited copy whose own mission is the release's already ran the mission the update brings, so the update starts from it.
-        if ($Local.State.MissionEdited -and $Local.MissionSha256 -cne $Chosen.MissionSha256) { $fromMission = $Local.State.ReplacedMissionHash }
-        elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
-    }
-    $pending = if ($null -ne $Local.State) { $Local.State.Update } else { $null }
+    # An edited copy whose own mission is the release's already ran the mission the update brings, so the update starts from it.
+    if ($Local.State.MissionEdited -and $Local.MissionSha256 -cne $Chosen.MissionSha256) { $fromMission = $Local.State.ReplacedMissionHash }
+    elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
+    $pending = $Local.State.Update
     # A Take over a local engine backs up the copy being replaced. Other updates keep the pending backup's hash.
     $engineBackupSha256 = if (Test-PluriBotLocalEngine $Local) { $Local.Sha256 } else { Get-PluriBotStateField $pending 'EngineBackupSha256' }
     if ($engineOnly) {
@@ -5008,12 +5146,10 @@ function New-PluriBotUpdatedCopyBytes {
 
         return ,(Set-PluriBotPackageSections -Bytes $Chosen.PublishedBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $Local.MissionFiles); STATE = (ConvertTo-PluriBotStateBody $state) }))
     }
-    # A replaced edit is kept as the .bkp, which this update writes from the local bytes.
-    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -ReplacedEdit (-not $missionPublished) -BackupSha256 $(if ($missionPublished) { $null } else { $Local.Sha256 })
-    # A record still pending keeps reporting against the state the user last acknowledged, and a pending replaced edit keeps its .bkp.
+    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256
+    # A record still pending keeps reporting against the state the user last acknowledged.
     if ($null -ne $pending) {
-        $backupSha256 = if ($pending.ReplacedEdit) { $pending.BackupSha256 } else { $record.BackupSha256 }
-        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -ReplacedEdit ($pending.ReplacedEdit -or $record.ReplacedEdit) -BackupSha256 $backupSha256
+        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256
     }
     $record.EngineBackupSha256 = $engineBackupSha256
     # Test records travel with the copy across the update; they name their mission hash, so a replaced mission's records stop matching.
@@ -5121,26 +5257,24 @@ function Invoke-PluriBotPackageCheckProcess {
 function Get-PluriBotCopyUpdatePlan {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Gate, [Parameter(Mandatory)]$Trust, $Chosen = $null, [switch]$IsSlot)
 
-    if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; KeepBackup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
+    if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
+    # An update rewrites the STATE section, so a copy whose STATE this engine cannot read stays as it is.
+    if ($null -eq $Local.State) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: this engine cannot read this copy''s STATE section, which a newer engine may have written. This copy was left as it was.'; EngineOnly = $false; Bytes = $null } }
     $edited = -not $(if ($null -ne $Chosen) { Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust } else { Test-PluriBotLocalMissionPublished $Local $Trust })
-    $pending = $null -ne $Local.State -and $null -ne $Local.State.Update -and $Local.State.Update.ReplacedEdit
-    # The .bkp belongs to the edit the pending update replaced, so a copy edited again since has nowhere safe to keep its new edit,
-    # and an engine-only record would drop the pending one's account of that .bkp.
-    if ($pending -and $edited) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy was edited after an update that replaced an earlier edit, and that update is not yet acknowledged, so the next update was not applied. Open ' + $script:PluriBotSelfFileName + ', read what the what''s-changed box says about the earlier edit, acknowledge the box, then run it again.') } }
     if ($null -ne $Chosen -and (Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust)) {
         # The edit stays in the copy, so the .bkp is only the Git gate's copy of the previous file, and a tracked .bkp blocks nothing.
         # The kept mission can make the assembled copy invalid on its own, for instance larger than a package may be; that skips the update too.
         try { $bytes = New-PluriBotUpdatedCopyBytes -Local $Local -Chosen $Chosen -Trust $Trust }
-        catch [FormatException] { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: this copy''s edited mission cannot be carried into version ' + $Chosen.Version + ': ' + $_.Exception.Message + ' This copy stays on its current version.'; EngineOnly = $true; Bytes = $null } }
+        catch [FormatException] { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: this copy''s edited mission cannot be carried into version ' + $Chosen.Version + ': ' + $_.Exception.Message + ' This copy stays on its current version.'; EngineOnly = $true; Bytes = $null } }
         $refusal = Invoke-PluriBotReleaseCheck -Bytes $bytes -Chosen $Chosen
-        if ($refusal.Length -gt 0) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: ' + $refusal + ' This copy stays on its current version, and the next launch tries again.'; EngineOnly = $true; Bytes = $null } }
+        if ($refusal.Length -gt 0) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: ' + $refusal + ' This copy stays on its current version, and the next launch tries again.'; EngineOnly = $true; Bytes = $null } }
 
-        return [pscustomobject]@{ Skip = $false; Backup = $Gate.Backup; KeepBackup = $false; Reason = ''; EngineOnly = $true; Bytes = $bytes }
+        return [pscustomobject]@{ Skip = $false; Backup = $Gate.Backup; Reason = ''; EngineOnly = $true; Bytes = $bytes }
     }
     $backup = $Gate.Backup -or $edited
-    if ($backup -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
+    if ($backup -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
 
-    return [pscustomobject]@{ Skip = $false; Backup = $backup; KeepBackup = $pending; Reason = ''; EngineOnly = $false; Bytes = $null }
+    return [pscustomobject]@{ Skip = $false; Backup = $backup; Reason = ''; EngineOnly = $false; Bytes = $null }
 }
 
 function Invoke-PluriBotGameCopyUpdate {
@@ -5160,9 +5294,7 @@ function Invoke-PluriBotGameCopyUpdate {
     if ($engineOnly -ne [bool]$Plan.EngineOnly -or ($engineOnly -and -not [Linq.Enumerable]::SequenceEqual[byte]([byte[]]$Plan.Bytes, [byte[]]$bytes))) { throw [IO.InvalidDataException]::new(('The update changed after the release''s engine checked it. Run ' + $script:PluriBotSelfFileName + ' again.')) }
     if ($Plan.Backup) {
         $backupPath = $Path + '.bkp'
-        # While a pending record reports a replaced edit, the .bkp is that edit's only copy, so it is never rewritten, even when it is gone:
-        # this copy is then the unedited published form, and the box reports the missing .bkp instead of naming a file holding something else.
-        if (-not $Plan.KeepBackup) { Invoke-PluriBotAtomicReplacement -Path $backupPath -Bytes $Local.Bytes -GamePath }
+        Invoke-PluriBotAtomicReplacement -Path $backupPath -Bytes $Local.Bytes -GamePath
     }
     Assert-PluriBotBootstrapSnapshot $Local
     Invoke-PluriBotAtomicReplacement -Path $Path -Bytes $bytes -GamePath -ExpectedSnapshot $Local.Snapshot
@@ -5246,9 +5378,7 @@ function Invoke-PluriBotBootstrapAdoption {
         # adoption writes nothing, so this and the trust record come after every refusal above, the Git state's recheck included.
         if ($null -ne $state.Stage -and $state.Stage.Kind -ceq 'interrupted') { Remove-PluriBotStageState $trust }
         if (Test-PluriBotLocalEngine $candidate) { Write-PluriBotLocalEngineTrust $candidate }
-        # While a pending record reports a replaced edit, the .bkp is that edit's only copy, so it is never rewritten.
-        $pendingBackup = $null -ne $local.State.Update -and $local.State.Update.ReplacedEdit
-        if ($gate.Backup -and -not $pendingBackup) { Invoke-PluriBotAtomicReplacement -Path ($TargetPath + '.bkp') -Bytes ([byte[]]$local.Bytes) -GamePath }
+        if ($gate.Backup) { Invoke-PluriBotAtomicReplacement -Path ($TargetPath + '.bkp') -Bytes ([byte[]]$local.Bytes) -GamePath }
         Assert-PluriBotBootstrapSnapshot $local
         Invoke-PluriBotAtomicReplacement -Path $TargetPath -Bytes $bytes -GamePath -ExpectedSnapshot $local.Snapshot
         $activated = Read-PluriBotInstalledBootstrap -Path $TargetPath -GamePath
@@ -5716,7 +5846,7 @@ function Invoke-PluriBotStartupReconciliation {
                     # A game copy is written only under its folder guard; while another operation holds it, the update waits for a later launch.
                     if (-not $plan.Skip -and -not $isSlot) {
                         try { $guard = Enter-PluriBotFolderGuard -Path $Path -Operation 'update' }
-                        catch [InvalidOperationException] { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: ' + $_.Exception.Message + ' The update is applied at a later launch, once that has ended.' } }
+                        catch [InvalidOperationException] { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: ' + $_.Exception.Message + ' The update is applied at a later launch, once that has ended.' } }
                     }
                     # Take keeps the local package in its engine backup, under the same Git rules as the .bkp: Git must not track it. Git is
                     # asked under the folder guard, just before the writes, and a tracked backup skips the update like any other skip.
@@ -5727,7 +5857,7 @@ function Invoke-PluriBotStartupReconciliation {
                             if (Test-PluriBotGitTracksPath (Get-PluriBotEngineBackupPath $Path)) { $skipReason = 'The release was not taken: it keeps this local package as ' + $engineBackup + ', but Git tracks that file. Stop Git tracking it, for example with git rm --cached ' + $engineBackup + ' and a commit, then run ' + $script:PluriBotSelfFileName + ' again.' }
                         }
                         catch [IO.InvalidDataException] { $skipReason = 'The release was not taken: it keeps this local package as ' + $engineBackup + ', but Git could not tell whether it tracks that file (' + $_.Exception.Message + '). Repair the repository so Git can inspect it, then run ' + $script:PluriBotSelfFileName + ' again.' }
-                        if ($null -ne $skipReason) { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = $skipReason } }
+                        if ($null -ne $skipReason) { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; Reason = $skipReason } }
                     }
                     if ($plan.Skip) {
                         # A skipped update leaves this copy as the one that runs, so full engine admission applies to it.
@@ -6037,7 +6167,7 @@ function Get-PluriBotRemoteCandidate {
     $tag = $latest.Tag
     $expected = ConvertFrom-PluriBotChecksumAsset -Bytes (Read-PluriBotReleaseAsset -Asset $latest.Checksum -Limit 4096 -Tag $tag) -Tag $tag
     $bytes = Read-PluriBotReleaseAsset -Asset $latest.Package -Limit 4MB -Tag $tag
-    $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+    $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
     if ($actual -cne $expected) { throw (New-PluriBotReleaseRefusal ('The package of release ' + $tag + ' does not match its checksum asset.')) }
     if ($null -ne $latest.Package.Digest -and $actual -cne $latest.Package.Digest) { throw (New-PluriBotReleaseRefusal ('The package of release ' + $tag + ' does not match the digest GitHub reports for it.')) }
     try { $identity = Get-PluriBotBootstrapIdentity $bytes }
@@ -6278,7 +6408,7 @@ function Read-PluriBotChannelStatus {
 function New-PluriBotLaunchChannel {
     param([int]$CurrentEngine, [string]$CurrentRelease = 'none')
 
-    $token = [Convert]::ToHexStringLower([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
     $launchId = Get-PluriBotBoundLaunchId $token
     $lock = Enter-PluriBotBootstrapLock
     $lease = $null
@@ -6542,7 +6672,8 @@ function New-PluriBotHiddenProcessStartInfo {
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    if (Test-PluriBotBatchCommand $FilePath) { $info.Environment[$script:PluriBotBatchPercentVariable] = '%' }
+    Set-PluriBotProcessArguments -Info $info -Arguments $Arguments
 
     return $info
 }
@@ -7220,7 +7351,27 @@ function ConvertTo-PluriBotBatchArgument {
 
     # cmd.exe expands a defined %NAME% even inside quotes. Each % becomes a variable holding %, which its single expansion pass restores;
     # a shim that re-expands %* through CALL would undo this, and npm cmd shims do not.
-    return $Argument.Replace('%', '%' + $script:PluriBotBatchPercentVariable + '%')
+    $guarded = $Argument.Replace('%', '%' + $script:PluriBotBatchPercentVariable + '%')
+    # Outside quotes, cmd.exe ends the command at an & and drops a ^, both of which a folder name can hold, and an npm shim passes its
+    # arguments through cmd.exe a second time. So every argument is quoted, with the backslashes before a quote doubled as programs read them.
+    $escaped = [regex]::Replace($guarded, '(\\*)"', '$1$1\"')
+
+    return '"' + [regex]::Replace($escaped, '(\\+)\z', '$1$1') + '"'
+}
+
+function Test-PluriBotBatchCommand {
+    param([Parameter(Mandatory)][string]$Command)
+
+    return $Command.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Set-PluriBotProcessArguments {
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$Info, [AllowEmptyCollection()][string[]]$Arguments)
+
+    # ArgumentList quotes only an argument that is empty or holds whitespace or a quote, which is not enough for cmd.exe. The process of a
+    # batch command also needs the percent variable, which the caller sets.
+    if (Test-PluriBotBatchCommand $Info.FileName) { $Info.Arguments = [string]::Join(' ', @($Arguments | ForEach-Object { ConvertTo-PluriBotBatchArgument $_ })) }
+    else { foreach ($argument in $Arguments) { $Info.ArgumentList.Add($argument) } }
 }
 
 function Invoke-PluriBotInteractiveAgent {
@@ -7255,13 +7406,13 @@ function Invoke-PluriBotInteractiveAgent {
         }
         $written.Add([pscustomobject]@{ Snapshot = (Write-PluriBotGuardedNewFile -Path $promptPath -Bytes $bytes); Bytes = $bytes })
         $script:PluriBotAgentPromptWritten = $true
-        $batchAgent = $Agent.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)
+        $batchAgent = Test-PluriBotBatchCommand $Agent
         $block = if ($null -ne $script:PluriBotChannel) { Get-PluriBotNotificationBlock -BootstrapPath $SelfPath -Channel $script:PluriBotChannel } else { '' }
         $instruction = Get-PluriBotAgentInstruction -PromptPath $promptPath -NotificationBlock $block -BatchAgent:$batchAgent
         $info = [Diagnostics.ProcessStartInfo]::new($Agent)
         $info.WorkingDirectory = (Get-Location).ProviderPath
         $info.UseShellExecute = $batchAgent
-        foreach ($argument in @($PrefixArguments) + @($instruction)) { $info.ArgumentList.Add($(if ($batchAgent) { ConvertTo-PluriBotBatchArgument $argument } else { $argument })) }
+        Set-PluriBotProcessArguments -Info $info -Arguments (@($PrefixArguments) + @($instruction))
         # ShellExecute cannot take a per-process environment, so the percent variable is set in this process around the launch and restored after it.
         # The agent and its descendants keep the inherited copy.
         $priorPercent = [Environment]::GetEnvironmentVariable($script:PluriBotBatchPercentVariable, 'Process')
@@ -8421,7 +8572,7 @@ function Initialize-PluriBotSessionSnapshot {
     param([Parameter(Mandatory)][string]$GameDirectory, [Parameter(Mandatory)][string[]]$ExcludedPaths, [Parameter(Mandatory)][bool]$IsRepository, [int]$EntryLimit = $script:PluriBotSessionSnapshotEntryLimit)
 
     $result = [pscustomobject]@{ Status = 'not-applicable'; Id = '' }
-    $snapshotId = [Convert]::ToHexStringLower([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $snapshotId = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
     $bytes = $null
     if (-not $IsRepository) {
         # The listing runs before the bootstrap lock is taken, so a large game directory does not hold up other launches.
@@ -8604,6 +8755,15 @@ $script:PluriBotReleaseNotesByVersion = [ordered]@{
         'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
         'The engine now sees that Git tracks a copy, its backups and the game notes after you rename the file or its folder to another letter case outside Git. Before, an update could replace or back up such a copy as if Git did not track it, and a launch could refuse a trusted copy that arming had changed.'
         'When an update skips engine versions, the what''s-changed box now shows the release notes of each engine version since the one the copy ran before, each under its own version. Before, it showed only the notes of the newest engine.'
+    )
+    4 = @(
+        'A launch now passes a folder whose path holds an ampersand or a caret, such as C:\R&D\Game, unchanged to an AI host that is a .cmd file. Before, only a path that also held a space arrived unchanged. In any other path, an ampersand cut the command there, so the AI host got no prompt and Windows tried to run the rest of the path as a command. A caret in such a path was dropped, so the AI host got the wrong folder.'
+        'An update now leaves a copy as it was when the copy''s STATE section has a form that this engine does not know, which a newer engine may have written. Before, the update replaced that section.'
+    )
+    5 = @(
+        'A package started on a computer without PowerShell 7 now offers to install it from Microsoft through WinGet. The launch goes on after the installation if the package finds the new PowerShell 7. Otherwise the package asks you to start it again in a new window. It installs nothing unless you answer yes. When it cannot install PowerShell 7, or you answer no, it says why and shows Microsoft''s install page. Before, the window closed without a message.'
+        'A package now also finds PowerShell 7 in the folders where WinGet and the older installer put it when the PATH does not name them.'
+        'A package now also runs in PowerShell 7.4. When it finds an older version, it names that version, says how to update it and stops. Before, a launch in PowerShell 7.4 or an older version ended with an error about a missing method.'
     )
 }
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
@@ -9431,23 +9591,6 @@ function Write-PluriBotChangesBox {
     elseif ($missionChanged) { '  THE MISSION CHANGED. Review it before arming.' }
     else { '  The mission did not change.' }
     Write-PluriBotLine $missionLine
-    if ($update.ReplacedEdit) {
-        $backupPath = $Path + '.bkp'
-        # An update that replaces an edit always writes or keeps the .bkp, so it is the only place this release puts the edit, and the record holds its hash.
-        $backupState = 'missing'
-        if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
-            $backupState = 'changed'
-            try { if ((Get-PluriBotFileSha256 $backupPath) -ceq $update.BackupSha256) { $backupState = 'kept' } }
-            catch [IO.IOException], [UnauthorizedAccessException] { $backupState = 'unreadable' }
-        }
-        $backupLine = switch ($backupState) {
-            'kept' { 'The previous file is kept as ' + $backupPath + '.' }
-            'missing' { $backupPath + ', which held the previous file, is no longer there, so the edit survives only where you saved or committed it yourself.' }
-            'changed' { $backupPath + ' has changed since the update and no longer holds the previous file, so the edit survives only where you saved or committed it yourself.' }
-            default { $backupPath + ' could not be read, so whether it still holds the previous file is unknown.' }
-        }
-        Write-PluriBotLine ('  A local mission edit was replaced. ' + $backupLine)
-    }
     # Each half's notes describe its own changes, so a release that left a half unchanged does not repeat that half's notes.
     Write-PluriBotReleaseNotes -Engine:$engineChanged -FromVersion $update.FromVersion -Mission $(if ($missionChanged) { $Identity } else { $null })
 }
@@ -9455,7 +9598,7 @@ function Write-PluriBotChangesBox {
 function Get-PluriBotFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
 
-    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path)))
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant()
 }
 
 function Write-PluriBotEngineBackupLine {

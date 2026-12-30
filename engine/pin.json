@@ -1,6 +1,6 @@
 {
-  "engine_version": 3,
-  "pluri_bot_tag": "v3",
-  "pluri_bot_commit": "04338dd2b87ad9af614fb3880256ea2da53adb46",
-  "engine_sha256": "93f585a4ef73b5719ec4df0feefc4f3aaad3d099f1109326e0ecb65859e3275b"
+  "engine_version": 5,
+  "pluri_bot_tag": "v5",
+  "pluri_bot_commit": "d1d1214b77c6aaaf82993815b42810f8cf1b6016",
+  "engine_sha256": "b5430ef80fed99d984b6e63d92caa3f65f1d4645b2e43246db383ad94f58533d"
 }
