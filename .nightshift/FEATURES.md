@@ -88,15 +88,6 @@ A fix that an active feature would make obsolete is carried by that feature inst
 
 A feature's readback or spec covers every carried fix, its acceptance covers every carried fix, and its history entry lists them when it ships. On a sliced feature each slice does this instead for the carried lines that name it, and those lines leave the record when that slice ships; the next slice's readback assigns a slice to any line that names none. A fix can also be split when the feature would remove only part of what it changes: the carried line holds that part and links its evidence rather than the entry that keeps the rest, so either can ship first, and when the feature, or the slice the line names, ships, that entry's pointer to the carried part is removed. When a feature is retired, deferred indefinitely or marked won't fix, each carried fix is triaged again on its own merits: if it still describes a live defect, it rejoins the entry it was split from while that entry is active, or otherwise becomes a quick win or bug entry; if not, it is dropped with a one-line reason in the feature's history entry.
 
-## Release process
-
-### [Release suite in CI](features/ci-release-suite.md)
-
-Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release and runs the live check. Pluri-Bot holds the workflow and its tools, and this repository only calls them. The author no longer waits for a full local run of the suite, and the author's machine gets the release through the engine's own update.
-
-**Requires:** none.
-**External:** two game launches on the author's machine, of which the first stages the release v5-1 and a later one installs it.
-
 ## Game safety
 
 ### [Fail closed without supported hardware](features/hardware-fail-closed.md)

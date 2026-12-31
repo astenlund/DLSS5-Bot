@@ -27,3 +27,7 @@ Shipped on 2026-12-25 in commits 293a09abfc3ef0d818a1ee58d0fdc4b0f84574c0 (the s
 ### [Lag of the latest release after publication](features/latest-release-lag.md)
 
 Retired on 2026-12-30, not shipped. Nobody confirmed that GitHub's latest-release answer can lag after a publication, and the question no longer needs an answer: the live check of Pluri-Bot's shared release workflow tries again for a limited time when it still sees the previous release. The change that moved this repository to the shared tools retired the entry, as the shared release design planned.
+
+### [Release suite in CI](features/ci-release-suite.md)
+
+Shipped on 2026-12-31 with the release `v5-1`, package SHA-256 `0328dffe9dac4dee5aa8c907eedd2d0471f7b734a46bde763150535274a88d96`. Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release after the user's approval and runs the live check. Pluri-Bot holds the workflow and its tools, and this repository only calls them. The first release through the workflow passed its live check, and a game copy on the author's machine then updated itself to v5-1. That update needed an agent session, because a game copy looks for an update on GitHub only when the engine prepares a session. The user wants to update without a session first, and Pluri-Bot's inbox report `2026-12-31-update-needs-an-agent-session-first.md` passes that on.
