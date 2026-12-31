@@ -17,7 +17,7 @@ The spec is `.claude/specs/2026-12-27-shared-release-design.md`. Its section "Ac
 
 DLSS5-Bot has used the shared tools since the change of 2026-12-30, which also pinned engine v5. `AGENTS.md` describes the new release procedure. Two steps remain, and both wait for the user:
 
-- The user applies the GitHub settings, after deciding on the quick win "Expunge machine-local material from the Git history" and after any tag move that the user chooses there.
+- The user applies the GitHub settings.
 - DLSS5-Bot releases v5-1 through the workflow. That run is the first in which the live check can pass on a GitHub-hosted runner, so the feature ships only when it has passed. On the author's machine, one game launch then has to stage the release, and a later launch has to install it, as the spec's section "Acceptance" asks.
 
 ## What Pluri-Bot delivered
