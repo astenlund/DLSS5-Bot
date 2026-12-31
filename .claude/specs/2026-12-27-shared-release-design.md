@@ -115,7 +115,7 @@ The engine names `astenlund/DLSS5-Bot` as its only release repository, and it up
 1. Pluri-Bot adds the shared tools, the shared workflow and their tests, and moves the account probe into its engine release. This step is done. The commit to call is `4cad86dac0664e0bc34818bcd30fa20f896a1384`.
 2. DLSS5-Bot replaces its tools with the two short files, removes the cases that test those tools and shortens the release procedure in `AGENTS.md`. It also pins engine v5 and leaves the mission files unchanged. The same change retires the backlog entry "Lag of the latest release after publication", because the live check then tries again when it still sees the previous release. This step is done.
 3. The user applies the GitHub settings. The tag rules also cover `v1-1` and `v3-1`, and on 2026-12-31 the user decided to leave the Git history and both tags as they are. This step is done.
-4. DLSS5-Bot releases engine v5 as the first release through the workflow. Engine v4 gets no DLSS5-Bot release of its own, and v5 contains its changes. All three probes passed on v5 on 2026-12-29.
+4. DLSS5-Bot releases engine v5 as the first release through the workflow. Engine v4 gets no DLSS5-Bot release of its own, and v5 contains its changes. All three probes passed on v5 on 2026-12-29. This step is done: v5-1 was released on 2026-12-31, and its live check passed.
 
 ## Accepted choices
 

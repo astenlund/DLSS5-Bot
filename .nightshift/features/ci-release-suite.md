@@ -15,9 +15,9 @@ The spec is `.claude/specs/2026-12-27-shared-release-design.md`. Its section "Ac
 
 ## State
 
-DLSS5-Bot has used the shared tools since the change of 2026-12-30, which also pinned engine v5. `AGENTS.md` describes the new release procedure. On 2026-12-31 the GitHub settings were applied with the user's go-ahead, and `Test-ReleaseSettings` found them in force. One step remains, and it waits for the user:
+DLSS5-Bot has used the shared tools since the change of 2026-12-30, which also pinned engine v5. `AGENTS.md` describes the new release procedure. On 2026-12-31 the GitHub settings were applied with the user's go-ahead, and `Test-ReleaseSettings` found them in force. On the same day, [the first run of the workflow](https://github.com/astenlund/DLSS5-Bot/actions/runs/52965689361) released v5-1, package SHA-256 `0328dffe9dac4dee5aa8c907eedd2d0471f7b734a46bde763150535274a88d96`. All 29 cases passed on the hosted runner, the user approved the release while the test job ran, and the live check passed. One step remains, and it waits for the user:
 
-- DLSS5-Bot releases v5-1 through the workflow. That run is the first in which the live check can pass on a GitHub-hosted runner, so the feature ships only when it has passed. On the author's machine, one game launch then has to stage the release, and a later launch has to install it, as the spec's section "Acceptance" asks.
+- On the author's machine, one game launch has to stage the release, and a later launch has to install it, as the spec's section "Acceptance" asks. The feature ships when both have happened.
 
 ## What Pluri-Bot delivered
 

@@ -95,7 +95,7 @@ A feature's readback or spec covers every carried fix, its acceptance covers eve
 Pushing a candidate branch `r/v<engine>-<mission>` starts a workflow that tests the package on a hosted runner, publishes the release and runs the live check. Pluri-Bot holds the workflow and its tools, and this repository only calls them. The author no longer waits for a full local run of the suite, and the author's machine gets the release through the engine's own update.
 
 **Requires:** none.
-**External:** the GitHub settings for the release workflow that the user applies, the user's go-ahead for the release v5-1.
+**External:** two game launches on the author's machine, of which the first stages the release v5-1 and a later one installs it.
 
 ## Game safety
 
